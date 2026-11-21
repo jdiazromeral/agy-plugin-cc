@@ -17,9 +17,10 @@ crashed headless `agy -p --sandbox --new-project` runs with "no tool
 converter registered" (see the PROVENANCE block in `agy-review/agent.md`
 and docs/review-schema-verdict.md, Finding C).
 
-NOT measured: that this agent binds when the run attaches no `--add-dir`
-(the review agents were measured with one). `/agy:advise` fails closed on
-an unconfirmed bind either way.
+Measured (2026-11-21, zero-quota bind probe, no `--add-dir`): no fallback
+line for `agy-advisor`, same as `agy-review`. NOT measured: a live run that
+reaches a `Created conversation` line. `/agy:advise` fails closed on an
+unconfirmed bind either way.
 
 The description starts with "Internal" on purpose: Claude Code registers
 every agents/*/agent.md as a subagent, and the whole point of this command

@@ -26,10 +26,14 @@ Design decisions, each deliberate:
 - **Free text out.** The answer is printed as-is, not parsed as the review
   schema.
 
-Not tested against a real agy: whether the bind proof holds when no
-`--add-dir` is passed. The fake `agy` does not model that; the zero-quota
-free probe in AGENTS.md ("Never spend a live `agy -p` run just to check
-whether an agent bound") is the way to measure it.
+Measured (agy on this machine, 2026-11-21, the zero-quota probe from
+AGENTS.md: `setup._bind_probe_command` with `--agent agy-advisor`, run from
+a staged agent workspace and with NO `--add-dir`): the log carries no
+fallback line, exactly like `agy-review` under the same probe, while a
+made-up agent name does print `unknown agent`. That can only disprove a
+fallback, never prove a bind. NOT measured: a live `agy-advisor` run that
+reaches a `Created conversation` line. `advise` fails closed on an
+unconfirmed bind in the meantime.
 
 Reuses `review._launch_agy` (agent workspace staging, the bind check, the
 print-timeout derivation) and `review._parse_review_stream` unchanged.
