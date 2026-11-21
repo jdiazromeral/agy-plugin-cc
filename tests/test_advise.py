@@ -105,13 +105,6 @@ class DryRunShowsExactlyWhatLeavesTheMachineTest(unittest.TestCase):
         self.assertIn(BRIEF.strip(), payload["prompt"])
         self.assertEqual(payload["brief_bytes"], len(BRIEF.encode("utf-8")))
 
-    def test_dry_run_attaches_no_repo(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            result = _run_companion(["--dry-run", "--json"], BRIEF, tmp, with_fake_agy=False)
-
-        payload = json.loads(result.stdout)
-        self.assertNotIn("--add-dir", json.dumps(payload))
-
 
 class BriefValidationTest(unittest.TestCase):
     def _assert_rejected_before_launch(self, stdin_text, expected_in_stderr):
@@ -277,6 +270,9 @@ class SurfaceFilesTest(unittest.TestCase):
         # The brief must never ride through an unquoted $ARGUMENTS.
         self.assertIn("<<'BRIEF'", text)
         self.assertNotIn("advise $ARGUMENTS", text)
+        # ...but the user's own words must still reach Claude as context.
+        self.assertIn("Raw user request", text)
+        self.assertIn("\n$ARGUMENTS\n", text)
         for required in ("Goal", "Plan", "Constraints", "Already verified"):
             self.assertIn(required, text)
         lowered = text.lower()

@@ -9,6 +9,10 @@ not for reviewing a diff (that is `/agy:review` and `/agy:adversarial-review`).
 The value is a reviewer from a different model family: its blind spots do not
 overlap with yours.
 
+Raw user request (context for writing the brief — never put it on the shell
+command line):
+$ARGUMENTS
+
 Write a short brief, then pipe it to the companion with a **quoted heredoc**.
 Never put the brief in `$ARGUMENTS` or on the command line: quotes, backticks
 and `$` would be mangled or executed by the shell.
