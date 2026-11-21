@@ -18,6 +18,8 @@ Driven through the companion as a subprocess against the fake `agy`, plus
 direct unit tests on the launch arguments. The real agy binary is never
 reachable from any test in this file.
 """
+import contextlib
+import io
 import json
 import os
 import re
@@ -196,7 +198,8 @@ class LaunchArgumentsTest(unittest.TestCase):
         launch = mock.Mock(return_value=("bound", "proof", 0, b"advice", b""))
         with mock.patch.object(advise, "_launch_agy", launch), \
                 mock.patch.object(advise.sys, "stdin", mock.Mock(read=lambda: BRIEF, isatty=lambda: False)):
-            rc = advise.run(self._args(model="m1", effort="high", timeout=42))
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = advise.run(self._args(model="m1", effort="high", timeout=42))
 
         self.assertEqual(rc, 0)
         (repo_root, prompt), kwargs = launch.call_args
@@ -215,13 +218,35 @@ class LaunchArgumentsTest(unittest.TestCase):
         launch = mock.Mock(return_value=("bound", "proof", 0, b"advice", b""))
         with mock.patch.object(advise, "_launch_agy", launch), \
                 mock.patch.object(advise.sys, "stdin", mock.Mock(read=lambda: "/model\n", isatty=lambda: False)):
-            advise.run(self._args())
+            with contextlib.redirect_stdout(io.StringIO()):
+                advise.run(self._args())
 
         prompt = launch.call_args[0][1]
         cmd = review._agy_command(prompt, "/tmp/agy.log", agent_name="agy-advisor", add_dir=None)
         self.assertIn("--disable-slash-commands", cmd)
         self.assertNotIn("--add-dir", cmd)
         self.assertFalse(prompt.startswith("/"))
+
+
+SKILL_MD = REPO_ROOT / "plugins" / "agy" / "skills" / "agy-result-handling" / "SKILL.md"
+
+
+class AdviceHandlingRulesTest(unittest.TestCase):
+    """The skill's review rules ("verbatim", "STOP and ask before touching a
+    file") do not fit advice Claude is meant to weigh, so advise gets its own
+    section, and the review rules must not be loosened to make room."""
+
+    def test_skill_says_advice_is_a_second_opinion_that_is_weighed_and_disagreements_surfaced(self):
+        text = SKILL_MD.read_text(encoding="utf-8")
+        self.assertIn("/agy:advise", text)
+        lowered = text.lower()
+        self.assertIn("second opinion", lowered)
+        self.assertIn("disagree", lowered)
+        self.assertIn("whether the advice changed", lowered)
+
+    def test_review_guard_against_auto_applying_fixes_is_untouched(self):
+        text = SKILL_MD.read_text(encoding="utf-8")
+        self.assertIn("Auto-applying fixes from a review is strictly forbidden", text)
 
 
 class SurfaceFilesTest(unittest.TestCase):

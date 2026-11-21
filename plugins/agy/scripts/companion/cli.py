@@ -15,6 +15,7 @@ from companion import status as status_command
 from companion import result as result_command
 from companion import cancel as cancel_command
 from companion import adversarial_review as adversarial_review_command
+from companion import advise as advise_command
 
 _SUBCOMMANDS = {
     "setup": setup_command,
@@ -24,6 +25,7 @@ _SUBCOMMANDS = {
     "cancel": cancel_command,
     "delegate": delegate_command,
     "adversarial-review": adversarial_review_command,
+    "advise": advise_command,
 }
 
 

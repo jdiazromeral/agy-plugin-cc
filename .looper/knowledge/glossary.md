@@ -20,6 +20,10 @@ Where a term has a tempting synonym, the wrong word is named explicitly.
   Never "session" — that word is reserved for Claude Code.
 - **session** — a Claude Code session, identified by Claude's session id. Jobs
   are tagged with it so `/agy:status` can scope to the current session.
+- **brief** — the short, caller-authored text `/agy:advise` reads from stdin and sends to
+  `agy` as its entire input: goal, plan, constraints, what is already verified, and one
+  question. Capped at `advise.MAX_BRIEF_BYTES`. Not "prompt" (the prompt wraps the brief),
+  not "context" (agy gets no conversation or repository context, only the brief).
 - **state dir** — the per-repository directory under `$CLAUDE_PLUGIN_DATA`
   holding `state.json` and `jobs/`. Keyed by a slug plus a hash of the
   canonicalized repo root.
