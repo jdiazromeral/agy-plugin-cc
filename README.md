@@ -3,19 +3,21 @@
 Use the **Antigravity CLI (`agy`)** from inside Claude Code — for code review, or
 to delegate tasks and track them in the background.
 
-> **Status: pre-alpha (v0.6.1).** All seven commands below are implemented and covered
-> by an offline test suite (499 tests against a fake `agy` on `PATH`, never
-> the real binary — `make check` prints the authoritative count).
+> **Status: pre-alpha (v0.7.0).** All eight commands below (including `/agy:advise`)
+> are implemented and covered by an offline test suite (551 tests against a fake
+> `agy` on `PATH`, never the real binary — `make check` prints the authoritative count).
 >
-> **All seven commands have been run end to end against a real, authenticated
-> `agy`, re-verified on 1.5.14** (2026-11-21, via `make check-live` / `agy_companion.py setup` / live probes) with Claude Code 2.1.330:
+> **All eight commands have been run end to end against a real, authenticated
+> `agy`, re-verified on 1.5.26** (via `make check-live` / `agy_companion.py setup` / live probes) with Claude Code 2.1.339:
 > `/agy:review` and `/agy:adversarial-review` producing schema-conforming
 > findings with hermetic agents (`excludeDefaultComponents: true`);
+> `/agy:advise` delivering free-text second opinions;
 > `/agy:delegate` fresh, `--resume`, and `--background`;
 > `/agy:status` against a job both mid-flight and finished; `/agy:result`
 > harvesting a real stored result; and `/agy:cancel` killing a real
-> mid-stream process, verified dead by PID. Includes Claude Code session
-> lifecycle hooks (`SessionStart`/`SessionEnd`), the optional Stop-Time Review Gate (`Stop` hook),
+> mid-stream process, verified dead by PID. Includes Claude Code's `SessionStart`
+> lifecycle hook and the optional read-only Stop-Time Review Gate (`Stop` hook;
+> no `SessionEnd` no-op hook),
 > internal `agy-result-handling` skill, deterministic `evals/` test cases (`make check-evals`),
 > and event-stream fidelity for `denied_actions` and `command_result`.
 > The evidence is committed, not asserted — see `docs/review-schema-verdict.md`
@@ -30,7 +32,7 @@ This is a port of [`openai/codex-plugin-cc`](https://github.com/openai/codex-plu
 ## Installation
 
 1. Install and authenticate the [Antigravity CLI](https://antigravity.google/docs/cli/)
-   (`agy`) — version **1.2.7 or newer** (tested on 1.5.14). `/agy:setup` (below) verifies this for you.
+   (`agy`) — version **1.5.22 or newer** (tested on 1.5.26). `/agy:setup` (below) verifies this for you.
 2. In Claude Code, add this repository as a plugin marketplace and install the
    plugin from it:
    ```
@@ -59,7 +61,7 @@ defects and recorded here so they aren't re-derived:
   command execution path for a directory marketplace like this one.
 - **The cache is real and IS version-keyed**, off
   `.claude-plugin/marketplace.json`'s `metadata.version` /
-  `plugins[].version` (currently `0.5.0`). `claude plugin marketplace
+  `plugins[].version` (currently `0.7.0`). `claude plugin marketplace
   update` alone will **not** refresh a stale cache while that version
   string stays the same — only `/plugin uninstall` followed by `/plugin
   install` does. This is a note about install/update mechanics for anyone
@@ -72,8 +74,8 @@ defects and recorded here so they aren't re-derived:
 | Command | What it does |
 |---|---|
 | `/agy:setup` | Check that `agy` is installed, authenticated, which global agents are registered, and whether the vendored `agy-review` agent actually binds |
-| `/agy:review` | Resolve a review target (working tree, staged, or branch diff), run it through `agy-review`, and render findings as a P0-P3 table with an overall verdict — or preview the prompt with `--dry-run` |
-| `/agy:adversarial-review` | Same review target selection and launch path as `/agy:review`, but bound to a skeptical `agy-adversarial-review` agent that tries to break confidence in the change rather than validate it; steerable with free-text focus. Read-only, same P0-P3 finding table |
+| `/agy:review` | Resolve a review target (working tree, staged, or branch diff), run it through `agy-review`, and render findings sorted `P0`-`P3` as a table with full finding details below and an overall verdict — or preview the prompt with `--dry-run` |
+| `/agy:adversarial-review` | Same review target selection and launch path as `/agy:review`, but bound to a skeptical `agy-adversarial-review` agent that tries to break confidence in the change rather than validate it; steerable with free-text focus. Read-only, same sorted `P0`-`P3` finding table and detail breakdown |
 | `/agy:advise` | Get a second opinion from `agy` on a plan or approach *before* the work is done. A short brief (goal, plan, constraints, what is verified, one question) is piped on stdin to a tool-less `agy-advisor` agent; no repo is attached and nothing else is sent. Free-text answer, printed as-is; fails closed on a silent fallback. `--dry-run` shows exactly what would be sent. Read-only |
 | `/agy:delegate` | Hand a task to `agy`'s default agent through a thin forwarding subagent, foreground or `--background`, fresh or `--resume`. **Write-capable with no per-action confirmation** (`--dangerously-skip-permissions`) — see the section below before using it |
 | `/agy:status` | Show active and recent `agy` jobs for this repo, derived from their persistent logs — including a Stall column (a running job gone quiet too long) and a Usage column (token counts once a job has finished) |
@@ -96,7 +98,7 @@ repo the job was launched against. As with `--add-dir`, this bounds `agy`'s
 *writes*; it does not bound its reads, since `agy` walks up to parent
 `AGENTS.md`/`CONTEXT.md` regardless of cwd.
 
-Includes the optional Stop-Time Review Gate hook (toggled via `/agy:setup --enable-review-gate|--disable-review-gate`). Not planned: `/transfer` — Codex
+Includes the optional read-only Stop-Time Review Gate hook (toggled via `/agy:setup --enable-review-gate|--disable-review-gate`). Not planned: `/transfer` — Codex
 does it with a protocol-level `externalAgentConfig/import` that `agy` has no
 equivalent for.
 
@@ -114,32 +116,34 @@ Run this first, and again after upgrading `agy`. It reports:
   stderr wording — see `AGENTS.md`);
 - **global** custom agents `agy agents` lists (an empty list is legitimate,
   not an error);
-- whether the **vendored** `agy-review` agent (shipped at
-  `plugins/agy/agents/agy-review/agent.md`, workspace-scoped, so it never
-  appears in the `agy agents` listing above) actually **binds**. This uses a
-  free, zero-quota probe (`agy -p ... --agent agy-review --model
-  <deliberately-invalid> --sandbox --new-project --log-file <path>`,
-  verified against the log, never stdout or the exit code — see
-  `docs/review-schema-verdict.md` Finding A) and tells you plainly whether
-  `/agy:review` will work. The probe runs in a staged **agent workspace**,
-  the same way `/agy:review` itself does, so its answer is about the command
-  you are about to run rather than about whatever directory you happened to
-  run `/agy:setup` from. If it reports **not bound**, the plugin install is
-  incomplete — check that `plugins/agy/agents/agy-review/agent.md` is present,
-  and that your `agy` version supports `--new-project` and `--add-dir`
-  (verified against 1.1.6+ and 1.1.8);
-- the effective model and effort agy actually resolved to, and a quota
-  summary — both read back from the same class of free, zero-quota
-  read-only-slash-command probe used for the bind check above, so this is a
-  proven answer rather than an assumption from the flags you passed.
+- whether the **vendored** `agy-review` agent (shipped under
+  `plugins/agy/agy-agents/`, specifically
+  `plugins/agy/agy-agents/agy-review/agent.md`, workspace-scoped so it never
+  appears in the `agy agents` listing above — whereas `plugins/agy/agents/`
+  holds only the Claude Code subagent `agy-delegate.md`) actually **binds**.
+  This uses a free, zero-quota probe (`agy -p ... --disable-slash-commands
+  --agent agy-setup-probe-unknown --sandbox --log-file <path> --print-timeout
+  30s`, without `--new-project`), reading positive proof from stderr's
+  `(available: ..., agy-review)` listing (falling back to the log file if
+  absent), and tells you plainly whether `/agy:review` will work. The probe
+  runs in a staged **agent workspace**, the same way `/agy:review` itself
+  does, so its answer is about the command you are about to run rather than
+  about whatever directory you happened to run `/agy:setup` from. If it
+  reports **not bound**, the plugin install is incomplete — check that
+  `plugins/agy/agy-agents/agy-review/agent.md` is present, and that your `agy`
+  version is **1.5.22+** (supporting `--add-dir` and workspace-scoped agent
+  resolution without `--new-project`);
+- the effective model agy actually resolved to (via the free, zero-quota
+  `/model` probe) and a quota summary read via native `agy usage --json`, so
+  both are measured answers rather than assumptions from the flags you passed.
 
 ### `/agy:review [--dry-run] [--background] [--scope ...] [--base <ref>] [--model <m>] [--effort <e>] [--timeout <s>] [--json]`
 
 Resolves a review target (auto-detects working-tree changes vs. a branch
 diff, or pass `--scope staged`/`--scope branch --base <ref>` explicitly),
 sizes the change, and sends the diff to `agy` bound to the `agy-review`
-agent. Renders findings as a table with `[P0]`-`[P3]` priorities and an
-overall correctness verdict. `--model <m>` and `--effort <e>` forward model
+agent. Renders findings sorted `P0`-`P3` in a summary table with full finding
+details rendered below the table and an overall correctness verdict. `--model <m>` and `--effort <e>` forward model
 and reasoning effort overrides directly to `agy`. `--dry-run` previews the
 prompt without invoking `agy`. `--background` launches detached and returns
 a job id immediately — check it with `/agy:status`, harvest it with `/agy:result`.
@@ -151,7 +155,7 @@ change rather than validate it — "break confidence in the change, not
 validate it," in upstream's framing. It reuses `/agy:review`'s target
 selection (auto-detect, `--scope working-tree`, or `--scope branch --base
 <ref>`; unlike `/agy:review`, it does not support `--scope staged`), launch
-path, **bind** check, and finding-table rendering unchanged, but sends the
+path, **bind** check, and sorted `P0`-`P3` table + finding-details rendering unchanged, but sends the
 diff to `agy` bound to a different vendored agent,
 `agy-adversarial-review`, whose system prompt is deliberately skeptical: it
 prioritizes auth/permissions/tenant isolation, data loss, rollback safety,
@@ -242,7 +246,7 @@ would make a still-running, still-quota-spending job invisible.
 
 ## Requirements
  
-- Antigravity CLI (`agy`) **1.2.7+** (tested and re-verified on 1.5.14, Claude Code 2.1.330), installed and authenticated.
+- Antigravity CLI (`agy`) **1.5.22+** (tested and re-verified on 1.5.26, Claude Code 2.1.339), installed and authenticated.
   1.2.7 retired `find_by_name`, `grep_search`, and `list_dir` from the default tool baseline;
   vendored review agents explicitly declare `excludeDefaultComponents: true` and hermetic `tools: []`
   so reviews never inherit ambient workspace skills, rules, or subagents.
@@ -323,7 +327,7 @@ review path specifically.
 
 **AGPL-3.0-or-later** — see [`LICENSE`](LICENSE).
 
-The two vendored review prompts under `plugins/agy/agents/` were obtained
+The two vendored review prompts under `plugins/agy/agy-agents/` were obtained
 under Apache-2.0 and remain available under those terms from their upstream
 sources; Apache-2.0 is one-way compatible with (A)GPLv3, so the combined work
 here is AGPL. See [`NOTICE`](NOTICE) for the full picture.

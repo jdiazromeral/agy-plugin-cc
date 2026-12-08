@@ -434,6 +434,30 @@ Verified empirically against `agy` 1.1.6 on 2026-07-24. Full evidence lives in
   (agy 1.2.10+). `companion/review.py` was updated to fail closed (exit code 1) on any
   non-zero `returncode` regardless of whether partial stdout was produced, formatting the
   `AGY_ERROR` diagnostic rather than falling through to parse partial tokens.
+- **`agy 1.5.22+` / `1.5.26` modernization (supersedes the 1.1.6 `--new-project`
+  and `plugins/agy/agents/` notes above).** Empirically verified against
+  `agy 1.5.26` / Claude Code `2.1.339`:
+  - `--new-project` is no longer needed to bind workspace custom agents or
+    create resumable conversations; dropping it stops leaking temporary
+    project JSONs into `~/.gemini/config/projects/`.
+  - Zero-quota positive bind proof uses `--agent agy-setup-probe-unknown`
+    under `-p --sandbox` and reads `(available: ..., agy-review)` from stderr
+    (falling back to the log file when absent).
+  - `agy 1.5.20+` hard-fails unknown `--conversation <uuid>` with exit 1 and
+    `Print mode: conversation "<uuid>" not found` instead of silently falling
+    back (`delegate.py` surfaces this cleanly via `CONVERSATION_NOT_FOUND_RE`).
+  - `agy 1.5.22+` ships native `agy usage --json` (used by `companion.probe`
+    and `companion.setup` for the quota summary).
+  - Vendored `agy` agents moved to `plugins/agy/agy-agents/` so
+    `plugins/agy/agents/` holds only Claude Code subagents
+    (`agy-delegate.md`).
+  - `setup.MIN_AGY_VERSION` raised to `(1, 5, 22)` (`"1.5.22"`).
+  - `plugins/agy/scripts/hooks/stop_review_gate.py` runs read-only
+    (`--sandbox`, embedded `git diff`, `--effort low`, no
+    `--dangerously-skip-permissions`, no hardcoded model slug, checks
+    `stop_hook_active` and `continuation_active`, and exits 0 with a
+    zero-subprocess fast path when disabled); the no-op `SessionEnd` hook was
+    removed.
 
 ## Never
 
