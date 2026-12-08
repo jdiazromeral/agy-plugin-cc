@@ -29,7 +29,7 @@ import sys
 import tempfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-AGENT_SOURCE = REPO_ROOT / "plugins" / "agy" / "agents" / "agy-review" / "agent.md"
+AGENT_SOURCE = REPO_ROOT / "plugins" / "agy" / "agy-agents" / "agy-review" / "agent.md"
 
 # The seeded bug is deliberately tiny and unambiguous (off-by-wrong-
 # operator) so a correct review has exactly one obvious finding to surface;
@@ -88,16 +88,13 @@ def bootstrap_scratch_repo(root):
 
 
 def run_probe(scratch_root, log_file, timeout, diff_text):
-    # --new-project is required for a workspace-scoped custom agent
-    # to bind in `agy -p` print mode (finding B, iteration 2) — every one of
-    # the six documented passive placements fails without it. See
-    # docs/review-schema-verdict.md for the full evidence.
+    # On agy 1.5.22+, workspace-scoped custom agents bind without --new-project,
+    # avoiding temp project leaks in ~/.gemini/config/projects/.
     cmd = [
         "agy", "-p", PROMPT_TEMPLATE.format(diff=diff_text),
         "--disable-slash-commands",
         "--agent", "agy-review",
         "--sandbox",
-        "--new-project",
         "--log-file", str(log_file),
     ]
     # Text=False (raw bytes) so a captured fixture can be written to

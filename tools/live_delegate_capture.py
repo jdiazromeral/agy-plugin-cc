@@ -154,7 +154,7 @@ def probe_fresh_run(scratch, timeout):
     result = _run([
         "agy", "-p", _TRIVIAL_TASK,
         "--disable-slash-commands",
-        "--dangerously-skip-permissions", "--sandbox", "--new-project",
+        "--dangerously-skip-permissions", "--sandbox",
         "--log-file", str(log_file),
     ], scratch, timeout)
 
