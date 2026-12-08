@@ -148,6 +148,17 @@ class LiveAdviceTest(unittest.TestCase):
         self.assertNotIn("[P", result.stdout)
         self.assertNotIn("Verdict", result.stdout)
 
+    def test_live_json_flag_emits_valid_json_with_agent_and_advice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = _run_companion(["--json"], BRIEF, tmp, advice=ADVICE)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload, {
+            "agent": "agy-advisor",
+            "advice": ADVICE.rstrip(),
+        })
+
     def test_silent_fallback_is_an_error_naming_the_advisor_and_renders_no_advice(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = _run_companion(
