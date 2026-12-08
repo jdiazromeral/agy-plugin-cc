@@ -141,10 +141,18 @@ def _render_result(job):
     event_stream = _parse_event_stream(text)
 
     if event_stream is not None and event_stream.status is not None and event_stream.status != "SUCCESS":
+        error_text = event_stream.error or "(no error message captured)"
+        if event_stream.finished_reason:
+            return "Job {} did not finish successfully (status: {}, reason: {}): {}".format(
+                job.get("id"),
+                event_stream.status,
+                event_stream.finished_reason,
+                error_text,
+            )
         return "Job {} did not finish successfully (status: {}): {}".format(
             job.get("id"),
             event_stream.status,
-            event_stream.error or "(no error message captured)",
+            error_text,
         )
 
     # Truthiness, not `is not None`: a **result event** whose `response` is
