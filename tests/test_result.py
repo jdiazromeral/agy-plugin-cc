@@ -42,7 +42,9 @@ _FIXTURE = (
 )
 
 
-def _result_event_ndjson(response=None, status="SUCCESS", conversation_id=_BOUND_UUID, error=None):
+def _result_event_ndjson(
+    response=None, status="SUCCESS", conversation_id=_BOUND_UUID, error=None, finished_reason=None
+):
     """A minimal, synthetic **event stream** — one **result event** line,
     built with `json.dumps` against the field names `stream_events.py`'s
     own dataclasses use. NOT a claimed real trace — see
@@ -55,6 +57,8 @@ def _result_event_ndjson(response=None, status="SUCCESS", conversation_id=_BOUND
     }
     if error is not None:
         result["error"] = error
+    if finished_reason is not None:
+        result["finished_reason"] = finished_reason
     return json.dumps({"event": "result", "result": result}) + "\n"
 
 
@@ -340,6 +344,25 @@ class ResultForJobCrashedResultEventTest(_StateDirCase):
         exit_code, message = result.result_for_job(self.repo_root, job["id"])
         self.assertEqual(exit_code, 0)
         self.assertIn("Off-by-one", message)
+
+    def test_error_status_result_event_with_finished_reason_includes_reason(self):
+        raw = (
+            '{"event": "init", "conversation_id": "' + _BOUND_UUID + '"}\n'
+            + _result_event_ndjson(
+                response="",
+                status="ERROR",
+                error="timeout waiting for response",
+                finished_reason="print_timeout",
+            )
+        )
+        job = self._write_job(
+            "job-error-timeout", _RUNNING_LOG, output_text=raw, kind="delegate", status="cancelled"
+        )
+        exit_code, message = result.result_for_job(self.repo_root, job["id"])
+        self.assertEqual(exit_code, 0)
+        self.assertIn("ERROR", message)
+        self.assertIn("print_timeout", message)
+        self.assertIn("timeout waiting for response", message)
 
 
 class ResultForJobFixtureTest(_StateDirCase):

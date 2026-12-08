@@ -23,7 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 COMPANION = REPO_ROOT / "plugins" / "agy" / "scripts" / "agy_companion.py"
 sys.path.insert(0, str(REPO_ROOT / "plugins" / "agy" / "scripts"))
 
-from companion import cancel, state  # noqa: E402
+from companion import cancel, state, status  # noqa: E402
 from companion.status import STATUS_CANCELLED, STATUS_RUNNING  # noqa: E402
 
 _BOUND_UUID = "22222222-2222-2222-2222-222222222222"
@@ -130,6 +130,13 @@ class _StateDirCase(unittest.TestCase):
         alive_patch = mock.patch.object(cancel, "_is_alive", return_value=False)
         alive_patch.start()
         self.addCleanup(alive_patch.stop)
+
+        # `status.build_job_row` now checks `status._pid_is_alive` when no
+        # result event has landed; cancel tests seed invented PIDs (4242,
+        # 999999, 1, 2, 7) for jobs that must appear `running` until signalled.
+        status_alive_patch = mock.patch.object(status, "_pid_is_alive", return_value=True)
+        status_alive_patch.start()
+        self.addCleanup(status_alive_patch.stop)
 
     def _restore_env(self):
         if self._had_env:
