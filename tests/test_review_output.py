@@ -125,7 +125,7 @@ class RenderReviewSortingAndDetailsTest(unittest.TestCase):
         rendered = render_review(self._make_parsed(findings))
 
         table_part, rest = rendered.split("\n\n### 1.", 1)
-        table_rows = [line for line in table_part.splitlines() if line.startswith("| P")]
+        table_rows = table_part.splitlines()[2:]
         self.assertEqual(
             [row.split("|")[1].strip() for row in table_rows],
             ["P0", "P1", "P2", "P?"],

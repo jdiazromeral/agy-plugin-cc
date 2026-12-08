@@ -138,7 +138,17 @@ def _validate_schema(payload):
 def format_priority(priority):
     """Map an int priority 0..3 to its P0..P3 label. Missing/None/unknown
     values render as 'P?' rather than erroring."""
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        return "P?"
     return _PRIORITY_LABELS.get(priority, "P?")
+
+
+def _priority_sort_key(finding):
+    """Sort valid int priorities 0..3 first; missing/None/bool/out-of-range last."""
+    priority = finding.get("priority")
+    if isinstance(priority, int) and not isinstance(priority, bool) and 0 <= priority <= 3:
+        return priority
+    return 99
 
 
 def render_review(parsed, denied_actions=()):
@@ -163,9 +173,10 @@ def render_review(parsed, denied_actions=()):
         if not findings:
             lines.append("No findings.")
         else:
+            sorted_findings = sorted(findings, key=_priority_sort_key)
             lines.append("| Priority | Finding | Location | Confidence |")
             lines.append("|---|---|---|---|")
-            for finding in findings:
+            for finding in sorted_findings:
                 priority = format_priority(finding.get("priority"))
                 title = _escape_cell(finding.get("title", ""))
                 location = _escape_cell(_format_location(finding.get("code_location")))
@@ -173,6 +184,20 @@ def render_review(parsed, denied_actions=()):
                 lines.append(
                     "| {} | {} | {} | {} |".format(priority, title, location, confidence)
                 )
+
+            for idx, finding in enumerate(sorted_findings, 1):
+                detail_body = str(finding.get("body") or "").strip()
+                if not detail_body:
+                    continue
+                lines.append("")
+                priority = format_priority(finding.get("priority"))
+                title = finding.get("title", "")
+                location = _format_location(finding.get("code_location"))
+                heading = "### {}. [{}] {}".format(idx, priority, title)
+                if location:
+                    heading = "{} ({})".format(heading, location)
+                lines.append(heading)
+                lines.append(detail_body)
 
         lines.append("")
         lines.append("Verdict: {}".format(parsed["overall_correctness"]))

@@ -81,7 +81,8 @@ def add_arguments(parser):
     parser.add_argument(
         "--json",
         action="store_true",
-        help="With --dry-run, emit a machine-readable JSON object instead of plain text.",
+        help="Emit a machine-readable JSON object instead of plain text "
+        "(works with both --dry-run and live runs).",
     )
     parser.add_argument(
         "--timeout",
@@ -200,5 +201,8 @@ def run(args):
               file=sys.stderr)
         return 1
 
-    print(advice.rstrip())
+    if args.json:
+        print(json.dumps({"agent": _AGY_AGENT_NAME, "advice": advice.rstrip()}))
+    else:
+        print(advice.rstrip())
     return 0
