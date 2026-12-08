@@ -182,8 +182,8 @@ def run(args):
 
 def _agy_command(task, log_file, model=None, effort=None, conversation=None, print_timeout=None):
     """Build the `agy` command vector shared by the foreground and
-    background delegate paths. Fresh: `--new-project`. Resume:
-    `--conversation <uuid>` REPLACES `--new-project` at the same position.
+    background delegate paths. Resume passes `--conversation <uuid>` before
+    `--log-file`; fresh omits it.
     `task` is verbatim user text from `/agy:delegate <task>`, so
     `--disable-slash-commands` is always present — agy resolves slash
     commands in print mode from 1.1.9 on, and every supported binary is
@@ -208,8 +208,6 @@ def _agy_command(task, log_file, model=None, effort=None, conversation=None, pri
     ]
     if conversation:
         cmd += ["--conversation", conversation]
-    else:
-        cmd += ["--new-project"]
     cmd += ["--log-file", str(log_file)]
     if print_timeout:
         cmd += ["--print-timeout", print_timeout]
@@ -336,6 +334,24 @@ def _run_live_delegate(repo_root, task, model, effort, conversation, timeout=_AG
 
     if conversation:
         stdout_text = result.stdout.decode("utf-8", errors="replace")
+        if result.returncode != 0:
+            stderr_text = result.stderr.decode("utf-8", errors="replace").strip()
+            if CONVERSATION_NOT_FOUND_RE.search(stderr_text) or CONVERSATION_NOT_FOUND_RE.search(log_text):
+                state.upsert_job(repo_root, {
+                    "id": job_id,
+                    "kind": "delegate",
+                    "status": "error: conversation not found",
+                    "log_file": str(log_file),
+                    "conversation": None,
+                    "session_id": os.environ.get(state.SESSION_ID_ENV),
+                })
+                print(
+                    'error: conversation "{}" not found — {}'.format(
+                        conversation, stderr_text or "agy rejected the resume"
+                    ),
+                    file=sys.stderr,
+                )
+                return 1
         event_stream = _parse_event_stream_safely(stdout_text)
         bound, bind_proof = _resume_bind_check(event_stream, conversation)
         if not bound:

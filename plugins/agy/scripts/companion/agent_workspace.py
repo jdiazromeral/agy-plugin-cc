@@ -5,7 +5,7 @@ find it.
 directory**, at the literal path `{workspace}/.agents/agents/{name}/agent.md`,
 and only when `--new-project` is passed (docs/review-schema-verdict.md,
 Finding B). The vendored agents ship inside this plugin at
-`plugins/agy/agents/<name>/agent.md` — a path `agy` never looks at. Without
+`plugins/agy/agy-agents/<name>/agent.md` — a path `agy` never looks at. Without
 this module every `/agy:review` silently falls back to agy's default agent,
 which is exactly what `/agy:setup`'s bind probe reports as NOT BOUND.
 
@@ -51,11 +51,11 @@ class AgentWorkspaceError(Exception):
 
 def vendored_agent_path(agent_name):
     """Absolute path to the agent shipped inside this plugin. This file is
-    `plugins/agy/scripts/companion/agent_workspace.py`, so the agents dir is
-    two parents up — resolved from `__file__` rather than
+    `plugins/agy/scripts/companion/agent_workspace.py`, so the agy-agents dir
+    is two parents up — resolved from `__file__` rather than
     `$CLAUDE_PLUGIN_ROOT` so it works the same whether the companion is run
     by a slash command, by a test, or by hand."""
-    return Path(__file__).resolve().parents[2] / "agents" / agent_name / _AGENT_FILE_NAME
+    return Path(__file__).resolve().parents[2] / "agy-agents" / agent_name / _AGENT_FILE_NAME
 
 
 def materialize(root, agent_name):

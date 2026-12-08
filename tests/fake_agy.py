@@ -702,16 +702,10 @@ def _probe_envelope(command, data):
     })
 
 
-def _probe_launch(argv):
-    """Handle the free 1.1.11 read-only slash-command probe. Deliberately
-    does NOT call `_reject_missing_disable_slash_commands` — this is the
-    one `-p` vector this fake accepts without that flag, precisely because
-    it is the one vector the real companion deliberately builds without it
-    (companion/probe.py's module docstring). `argv` here is everything
-    after `-p` — `argv[0]` is the prompt, e.g. "/model"."""
-    command = argv[0][1:]
-    model, effort = _requested_model_and_effort(argv)
-
+def _emit_probe_common(command):
+    """Handle shared PROBE_BEHAVIOR failure/malformed cases for both
+    `_probe_launch` and `_usage_launch`. Returns an exit code int if handled,
+    or None if normal dispatch should proceed."""
     if PROBE_BEHAVIOR == "probe_error":
         sys.stderr.write("Error: fake agy probe failure\n")
         return 1
@@ -737,6 +731,23 @@ def _probe_launch(argv):
     if PROBE_BEHAVIOR == "probe_wrong_name":
         sys.stdout.write(_probe_envelope("not-" + command, {}))
         return 0
+
+    return None
+
+
+def _probe_launch(argv):
+    """Handle the free 1.1.11 read-only slash-command probe. Deliberately
+    does NOT call `_reject_missing_disable_slash_commands` — this is the
+    one `-p` vector this fake accepts without that flag, precisely because
+    it is the one vector the real companion deliberately builds without it
+    (companion/probe.py's module docstring). `argv` here is everything
+    after `-p` — `argv[0]` is the prompt, e.g. "/model"."""
+    command = argv[0][1:]
+    model, effort = _requested_model_and_effort(argv)
+
+    common_rc = _emit_probe_common(command)
+    if common_rc is not None:
+        return common_rc
 
     if PROBE_BEHAVIOR == "probe_ignores_model" and command == "model":
         # The regression this behavior exists to catch: a binary that
@@ -805,6 +816,19 @@ def _probe_launch(argv):
     return 0
 
 
+def _usage_launch(argv):
+    """Handle native `agy usage --json` (or `--output-format json`), honoring
+    FAKE_AGY_PROBE_BEHAVIOR."""
+    if "--json" not in argv and not _requests_json_output(argv):
+        sys.stderr.write("fake agy: usage expected --json or --output-format json\n")
+        return 1
+    common_rc = _emit_probe_common("usage")
+    if common_rc is not None:
+        return common_rc
+    sys.stdout.write(_probe_envelope("usage", _PROBE_USAGE_DATA))
+    return 0
+
+
 BIND_PROBE_BEHAVIOR = os.environ.get("FAKE_AGY_BIND_PROBE_BEHAVIOR", "bind_probe_no_fallback")
 
 _BIND_PROBE_RESOLVED_LOG = (
@@ -817,10 +841,9 @@ _BIND_PROBE_RESOLVED_LOG = (
 
 def _bind_probe_launch(argv):
     """Handle the setup doctor's zero-quota bind probe: `agy -p <prompt>
-    --disable-slash-commands --agent agy-review --model <invalid> --sandbox
-    --new-project --log-file <path> --print-timeout <T>` (see
-    docs/review-schema-verdict.md Finding A). Dispatches on
-    FAKE_AGY_BIND_PROBE_BEHAVIOR, never FAKE_AGY_BEHAVIOR."""
+    --disable-slash-commands --agent agy-setup-probe-unknown --sandbox
+    --log-file <path> --print-timeout <T>` (plus legacy `--model` path).
+    Dispatches on FAKE_AGY_BIND_PROBE_BEHAVIOR, never FAKE_AGY_BEHAVIOR."""
     if not _reject_missing_disable_slash_commands(argv):
         return 1
     if not _reject_missing_print_timeout(argv):
@@ -833,6 +856,38 @@ def _bind_probe_launch(argv):
 
     if log_file is None:
         sys.stderr.write("fake agy: missing --log-file\n")
+        return 1
+
+    if _requested_agent(argv) == "agy-setup-probe-unknown":
+        if BIND_PROBE_BEHAVIOR == "bind_probe_unknown":
+            with open(log_file, "w", encoding="utf-8") as handle:
+                handle.write("")
+            sys.stderr.write("Error: unknown agent\n")
+            return 1
+
+        if BIND_PROBE_BEHAVIOR == "bind_probe_not_bound":
+            with open(log_file, "w", encoding="utf-8") as handle:
+                handle.write(_fallback_log_for(argv))
+            sys.stderr.write(
+                'error: unknown agent "agy-setup-probe-unknown" (available: code-auditor)\n'
+            )
+            return 1
+
+        with open(log_file, "w", encoding="utf-8") as handle:
+            handle.write(_BIND_PROBE_RESOLVED_LOG)
+        review_agent_path = os.path.join(
+            os.getcwd(), ".agents", "agents", "agy-review", "agent.md"
+        )
+        if os.path.isfile(review_agent_path):
+            sys.stderr.write(
+                'error: unknown agent "agy-setup-probe-unknown" '
+                "(available: code-auditor, agy-review)\n"
+            )
+        else:
+            sys.stderr.write(
+                'error: unknown agent "agy-setup-probe-unknown" '
+                "(available: code-auditor)\n"
+            )
         return 1
 
     if BIND_PROBE_BEHAVIOR == "bind_probe_unknown":
@@ -1061,11 +1116,14 @@ def main(argv):
         # probe behaviors" section.
         if _is_read_only_probe_vector(argv):
             return _probe_launch(argv[1:])
-        if "--model" in argv:
+        if "--model" in argv or _requested_agent(argv) == "agy-setup-probe-unknown":
             return _bind_probe_launch(argv[1:])
         if BEHAVIOR.startswith("delegate_"):
             return _delegate_launch(argv[1:])
         return _review_launch(argv[1:])
+
+    if argv[0] == "usage":
+        return _usage_launch(argv[1:])
 
     if argv[0] == "models":
         return _models_launch(argv[1:])

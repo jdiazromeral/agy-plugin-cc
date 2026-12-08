@@ -86,10 +86,13 @@ def _run(cmd, cwd, timeout):
 
 def probe_resume_fallback(scratch, timeout):
     """FREE. Ask agy to resume a conversation that cannot exist, with an
-    invalid model so it exits before any model call. Verifies the fallback
-    trace still matches CONVERSATION_NOT_FOUND_RE."""
+    invalid model so it exits before any model call. Verifies the trace
+    matches CONVERSATION_NOT_FOUND_RE and carries either the modern agy
+    1.5.20+ hard-fail klog trace (`Print mode: conversation "<uuid>" not
+    found` with non-zero exit) or the legacy `ignoring --conversation flag`
+    trace."""
     log_file = scratch / "resume-fallback.log"
-    _run([
+    result = _run([
         "agy", "-p", "ping",
         "--disable-slash-commands",
         "--dangerously-skip-permissions", "--sandbox",
@@ -121,17 +124,22 @@ def probe_resume_fallback(scratch, timeout):
         )
         return False
 
-    # Both real lines must match on their own. The klog trace leaves the uuid
-    # bare; the human-facing warning quotes it. Matching only the latter is
-    # the exact regression this tool exists to catch.
+    # Accept either the modern 1.5.20+ hard-fail klog trace or the legacy
+    # ignoring-flag klog trace, never human-facing warning text alone.
     lines = [ln for ln in log.splitlines() if CONVERSATION_NOT_FOUND_RE.search(ln)]
-    klog = [ln for ln in lines if "ignoring --conversation flag" in ln]
+    legacy_klog = [ln for ln in lines if "ignoring --conversation flag" in ln]
+    modern_klog = [
+        ln for ln in lines
+        if 'Print mode: conversation "' in ln and result.returncode != 0
+    ]
     print("resume_fallback_uuid:", match.group(1))
     print("resume_fallback_matching_lines:", len(lines))
-    if not klog:
+    if not legacy_klog and not modern_klog:
         print(
-            "FAIL[resume-fallback]: the durable klog trace ('ignoring "
-            "--conversation flag') did not match — the guard is resting on "
+            "FAIL[resume-fallback]: neither the modern 1.5.20+ hard-fail klog "
+            "trace ('Print mode: conversation \"<uuid>\" not found' with "
+            "non-zero exit) nor the legacy klog trace ('ignoring "
+            "--conversation flag') matched — the guard is resting on "
             "human-facing warning text alone.",
             file=sys.stderr,
         )

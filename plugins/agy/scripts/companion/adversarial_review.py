@@ -2,7 +2,7 @@
 **review target** selection, `agy` launch, **bind** check, and **tolerant
 parse** that `companion.review` built for `/agy:review`, but bound to the
 `agy-adversarial-review` agent (a skeptical, attack-surface-focused system
-prompt — see `plugins/agy/agents/agy-adversarial-review/agent.md`) and
+prompt — see `plugins/agy/agy-agents/agy-adversarial-review/agent.md`) and
 steerable with a free-text `focus` argument after the flags.
 
 This module does not fork review.py. Target resolution (`resolve_target`,

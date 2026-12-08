@@ -67,7 +67,7 @@ _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+)")
 #
 # 1.2.7 is the floor now (modernize-127 M4). This move is not about a new
 # free probe, like the two moves above — it is about the vendored review
-# agents (plugins/agy/agents/{agy-review,agy-adversarial-review}/agent.md)
+# agents (plugins/agy/agy-agents/{agy-review,agy-adversarial-review}/agent.md)
 # newly declaring `excludeDefaultComponents: true` and an explicit
 # `tools: []`, to opt back out of agy 1.1.25+'s **ambient inheritance** for
 # Markdown-defined custom agents and restore each as a fixed, **hermetic
@@ -82,8 +82,13 @@ _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+)")
 # rather than carry two `tools:` semantics depending on which binary
 # happens to be installed, the floor moves up to the version the
 # frontmatter was written against.
-MIN_AGY_VERSION = (1, 2, 7)
-MIN_AGY_VERSION_STR = "1.2.7"
+#
+# 1.5.22 is the floor now: native `agy usage --json` subcommand, zero-quota
+# positive bind proof via `--agent <unknown>` listing `(available: ...)`,
+# `--new-project` no longer needed for workspace-scoped agents, and hard-fail
+# on unknown `--conversation` (1.5.20+).
+MIN_AGY_VERSION = (1, 5, 22)
+MIN_AGY_VERSION_STR = "1.5.22"
 
 # Agy 1.1.6 has no first-class auth-status API (verified — see
 # AGENTS.md "Settled findings"). We classify auth state from the exit code
@@ -98,15 +103,13 @@ _NOT_AUTHENTICATED_MARKERS = (
 )
 
 _REVIEW_AGENT_NAME = "agy-review"
-# Agy's local --model validation runs after agent resolution but
-# before any model call is made (verified — see
-# docs/review-schema-verdict.md, Finding A), which makes an intentionally
-# invalid --model a free, zero-quota way to prove agy-review genuinely
-# **binds** — the same technique review.py's own foreground launch relies
-# on (_bind_check, FALLBACK_RE). `agy agents` cannot answer this: it only
-# ever lists GLOBAL custom agents, and agy-review is workspace-scoped (see
-# AGENTS.md's settled findings).
-_BIND_PROBE_MODEL = "agy-setup-bind-probe-invalid-model"
+# On agy 1.5.22+, requesting an unknown `--agent` under `-p --sandbox` fails
+# local agent resolution in ~45ms at zero quota and prints
+# `error: unknown agent "agy-setup-probe-unknown" (available: ..., agy-review)`
+# to stderr, giving a positive, zero-quota bind proof for workspace-scoped
+# agents (which `agy agents` never lists).
+_BIND_PROBE_UNKNOWN_AGENT = "agy-setup-probe-unknown"
+_AVAILABLE_AGENTS_RE = re.compile(r"\(available:\s*([^)]+)\)")
 _BIND_PROBE_PROMPT = "ping"
 _BIND_PROBE_TIMEOUT_SECONDS = 30
 
@@ -328,69 +331,33 @@ def _probe_agents(agy_path):
 def _bind_probe_command(agy_path, log_file):
     """Build the bind probe's argv. Pure — no I/O — so it is trivial to
     assert on directly (mirrors `review._agy_command`'s own pure-command
-    test). Carries `--disable-slash-commands` unconditionally, same
-    discipline applied to every other command vector in this plugin —
-    see `_probe_review_bind`'s docstring for why fidelity to that vector
-    matters here specifically.
-
-    Also carries `--print-timeout`, derived from `_BIND_PROBE_TIMEOUT_SECONDS`
-    the same way `review._launch_agy` derives one from its own subprocess
-    timeout (`companion.launch._print_timeout_arg`). JUDGMENT CALL, written
-    down rather than left silent: this probe always exits on LOCAL `--model`
-    validation before any conversation is created (Finding A, this module's
-    own docstring), so `--print-timeout` can never functionally matter here
-    — the wait it bounds is never reached. It is added anyway because
-    `_probe_review_bind`'s docstring states fidelity to the real
-    `review._agy_command` vector is "the whole point" of this probe; now
-    that the real vector always carries the flag, omitting it here would be
-    exactly the kind of silent divergence that docstring warns against, for
-    a flag that costs nothing to add. Fidelity wins over minimalism."""
-    # --print-timeout follows --log-file, matching where review._agy_command
-    # and delegate._agy_command splice the same flag into their own vectors
-    # — one consistent position across every command-vector builder in this
-    # plugin, not a per-function accident.
+    test). Carries `--disable-slash-commands` and `--print-timeout`
+    matching `review._agy_command`'s vector."""
     return [
         agy_path, "-p", _BIND_PROBE_PROMPT,
         "--disable-slash-commands",
-        "--agent", _REVIEW_AGENT_NAME,
-        "--model", _BIND_PROBE_MODEL,
+        "--agent", _BIND_PROBE_UNKNOWN_AGENT,
         "--sandbox",
-        "--new-project",
         "--log-file", str(log_file),
         "--print-timeout", _print_timeout_arg(_BIND_PROBE_TIMEOUT_SECONDS),
     ]
 
 
 def _probe_review_bind(agy_path):
-    """The zero-quota **bind** probe for the vendored `agy-review` custom
-    agent (`plugins/agy/agents/agy-review/agent.md`): `agy -p <trivial
-    prompt> --disable-slash-commands --agent agy-review --model <invalid>
-    --sandbox --new-project --log-file <path>`, reading the log for the
-    fallback line vs. a `Created conversation` trace — never trusting stdout
-    or the exit code (per Finding A). The `--log-file` is an ephemeral temp
-    path, like review.py's own foreground probe — this is a one-off doctor
-    check, not a persistent job.
-
-    Fidelity to the vector `review._agy_command` actually builds is the whole
-    point: any divergence answers a different question than "will /agy:review
-    work?". So it runs in an **agent workspace** with cwd set to it exactly as
-    `/agy:review` does (see companion.agent_workspace) rather than in whatever
-    directory `/agy:setup` was invoked from, and it carries
-    `--disable-slash-commands` unconditionally like every other vector.
-
-    IMPORTANT — this probe can only ever DISPROVE a **bind**, never prove
-    one: agy validates `--model` locally and exits before any conversation is
-    created, so a `Created conversation` line — the only genuine positive
-    **bind proof** `_bind_check` recognizes — is structurally unreachable on
-    this path. A `"bound"` state can never come back from this function; the
-    caller (`_render_human`) must not render one as if it could."""
+    """Zero-quota **bind** probe for the vendored `agy-review` custom agent
+    (`plugins/agy/agy-agents/agy-review/agent.md`): runs in a staged **agent
+    workspace** with `--agent agy-setup-probe-unknown`. On agy 1.5.22+, agy
+    exits 1 before any model call with stderr
+    `error: unknown agent "agy-setup-probe-unknown" (available: ..., agy-review)`.
+    Parses the `(available: ...)` list from stderr for positive proof; if
+    stderr lacks `(available: ...)`, falls back to `_bind_check(log_text)`."""
     try:
         with tempfile.TemporaryDirectory(prefix="agy-setup-bind-") as tmp, \
                 agent_workspace.ephemeral(_REVIEW_AGENT_NAME) as workspace:
             log_file = Path(tmp) / "agy.log"
             cmd = _bind_probe_command(agy_path, log_file)
             try:
-                subprocess.run(
+                result = subprocess.run(
                     cmd,
                     cwd=str(workspace),
                     stdin=subprocess.DEVNULL,
@@ -400,6 +367,23 @@ def _probe_review_bind(agy_path):
                 )
             except (OSError, subprocess.TimeoutExpired) as exc:
                 return {"state": "unknown", "detail": str(exc)}
+
+            stderr = result.stderr or ""
+            match = _AVAILABLE_AGENTS_RE.search(stderr)
+            if match:
+                available = [
+                    name.strip() for name in match.group(1).split(",") if name.strip()
+                ]
+                listed = ", ".join(available)
+                if _REVIEW_AGENT_NAME in available:
+                    return {
+                        "state": "bound",
+                        "detail": "agy-review discovered in available agents ({})".format(listed),
+                    }
+                return {
+                    "state": "not_bound",
+                    "detail": "agy-review not listed in available agents ({})".format(listed),
+                }
 
             log_text = log_file.read_text(encoding="utf-8", errors="ignore") if log_file.exists() else ""
             state, proof = _bind_check(log_text)
@@ -432,7 +416,7 @@ def _probe_model_forwarding(agy_path, supported):
 
     Design choice — what differing model to probe WITH: this function
     never hardcodes a model slug (a hardcoded slug could be invalid on a
-    given account — the same problem `_BIND_PROBE_MODEL` sidesteps by
+    given account — the same problem an intentionally invalid model sidesteps by
     being deliberately INVALID rather than a real model name — and a probe
     that fails because the slug does not exist would be indistinguishable
     from a probe that fails because forwarding is broken). Instead: read
@@ -564,15 +548,16 @@ def _probe_model_forwarding(agy_path, supported):
 # empty credits response was previously read as a balance of zero. `/usage`
 # is the only reliable quota signal this doctor uses.
 def _probe_quota(agy_path, supported):
-    """Free 1.1.11 `/usage` probe: per-model-group rate-limit buckets
-    (weekly and 5-hour windows), each with a remaining fraction and a reset
-    time. Tri-state: "ok" (a usable, if possibly empty, `groups` list),
-    "unknown" (the probe did not answer, or answered with a shape this
-    function cannot make sense of), or "skipped" (below-floor binary)."""
+    """Free `agy usage --json` probe (added in agy 1.5.22): per-model-group
+    rate-limit buckets (weekly and 5-hour windows), each with a remaining
+    fraction and a reset time. Tri-state: "ok" (a usable, if possibly empty,
+    `groups` list), "unknown" (the probe did not answer, or answered with a
+    shape this function cannot make sense of), or "skipped" (below-floor
+    binary)."""
     if not supported:
         return {"state": "skipped", "groups": None, "detail": _PROBE_UNSUPPORTED_DETAIL}
 
-    result = probe._run_probe(agy_path, "usage")
+    result = probe._run_usage(agy_path)
     if result["state"] != "ok":
         return {"state": "unknown", "groups": None, "detail": result["detail"]}
 
@@ -682,18 +667,9 @@ def _render_human(report):
         lines.append("agents: could not list{}".format(suffix))
 
     review_bind = report["review_bind"]
-    if review_bind["state"] in ("bound", "unknown"):
-        # The zero-quota probe (`_probe_review_bind`) can only ever DISPROVE
-        # a **bind**, never prove one: it exits on local `--model`
-        # validation before any conversation is created, so a `Created
-        # conversation` line — the only genuine positive **bind proof** —
-        # is structurally unreachable here. "bound" and "unknown" therefore
-        # render identically: no **agent fallback** observed is real
-        # information (the negative signal works and costs nothing), but it
-        # is not a bind confirmation, so this must not read as a green
-        # "will work" promise. `/agy:review` verifies the bind on its own
-        # log at run time and fails closed if it cannot — that is where a
-        # bind is actually proven.
+    if review_bind["state"] == "bound":
+        lines.append("agy-review agent: bound ({})".format(review_bind["detail"]))
+    elif review_bind["state"] == "unknown":
         lines.append(
             "agy-review agent: no agent fallback detected (proof: {}) — this "
             "is UNKNOWN, not a confirmed bind. This zero-quota probe can only "
@@ -705,9 +681,8 @@ def _render_human(report):
     elif review_bind["state"] == "not_bound":
         lines.append(
             "agy-review agent: NOT BOUND — /agy:review will NOT work "
-            "(proof: {}). Check that plugins/agy/agents/agy-review/agent.md "
-            "is present in this repo, and check your agy version — the "
-            "bind requires --new-project support (verified against agy "
+            "(proof: {}). Check that plugins/agy/agy-agents/agy-review/agent.md "
+            "is present in this repo, and check your agy version (requires agy "
             "{}+; see docs/review-schema-verdict.md).".format(
                 review_bind["detail"], MIN_AGY_VERSION_STR
             )

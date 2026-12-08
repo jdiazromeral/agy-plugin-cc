@@ -8,7 +8,7 @@ prompt sent to `agy`, and owns the diff/manifest text (`_diff_text`,
 `_tracked_files`) that goes into that prompt. `--dry-run` previews the
 prompt without invoking `agy`; without it, `run()` launches `agy` once as a
 blocking foreground run bound to the vendored `agy-review` agent (see
-`plugins/agy/agents/agy-review/agent.md`), verifies the run actually
+`plugins/agy/agy-agents/agy-review/agent.md`), verifies the run actually
 **bound** that agent by reading its `--log-file` (never trusting stdout
 first — a **silent fallback** gives no other signal), and renders the
 **tolerant parse** of the review JSON pulled from the **event stream**'s
@@ -16,9 +16,9 @@ first — a **silent fallback** gives no other signal), and renders the
 from agy's raw stdout directly, though a stream that fails to parse, or
 that never reaches a **result event**, falls back to the raw stdout text
 so `tolerant_parse` still gets a try at it. The live launch mirrors
-`tools/live_review_capture.py`'s proven `agy -p ... --disable-slash-commands
---agent agy-review --sandbox --new-project --output-format stream-json
---log-file <path>` invocation exactly.
+`tools/live_review_capture.py`'s `agy -p ... --disable-slash-commands
+--agent agy-review --sandbox --output-format stream-json
+--log-file <path>` invocation.
 """
 import json
 import os
@@ -313,7 +313,7 @@ def _launch_agy(
     model=None, effort=None,
 ):
     """Launch `agy -p <prompt> --disable-slash-commands --agent <agent_name>
-    --sandbox --new-project --output-format stream-json --log-file
+    --sandbox --output-format stream-json --log-file
     <ephemeral temp path> --add-dir <repo_root>`, blocking.
     Returns (bind_state, bind_proof, returncode, stdout_bytes, stderr_bytes)
     where bind_state is one of "bound", "not_bound", "unknown" (see
@@ -400,7 +400,6 @@ def _agy_command(
         "--disable-slash-commands",
         "--agent", agent_name,
         "--sandbox",
-        "--new-project",
         "--output-format", "stream-json",
         "--log-file", str(log_file),
     ]

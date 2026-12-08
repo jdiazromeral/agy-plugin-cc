@@ -158,30 +158,8 @@ def _probe_command(agy_path, command, model=None, effort=None):
     return cmd
 
 
-def _run_probe(agy_path, command, model=None, effort=None, timeout=_PROBE_TIMEOUT_SECONDS):
-    """Run `_probe_command(...)` and return a tri-state result:
-
-        {"state": "ok", "command": command, "data": {...}, "detail": None}
-        {"state": "unknown", "command": command, "data": None, "detail": "..."}
-
-    "ok" is returned ONLY when every one of the following holds: the
-    process started and exited within `timeout`; it exited 0; stdout
-    parsed as a JSON object; that object carried a `"command"` object; that
-    object's `"name"` matches the `command` that was actually requested
-    (never trusted blindly — a mismatched name means either a different
-    answer altogether or an envelope shape this function does not
-    understand, and either way "ok" would be a guess); and a `"data"` key
-    was present (even if its value is an empty object — `/skills` on an
-    account with none registered is a legitimate empty answer, not a
-    failure).
-
-    Every other outcome — including a non-zero exit, a timeout, agy not
-    being on PATH, unparseable JSON, a missing or malformed `"command"`
-    object, or a name mismatch — is "unknown". Never conflated with a
-    positive answer; never conflated with a definite negative either
-    (there is no negative state here — a read-only probe either answers or
-    it does not)."""
-    cmd = _probe_command(agy_path, command, model=model, effort=effort)
+def _run_json_command_probe(cmd, command, cmd_label, timeout=_PROBE_TIMEOUT_SECONDS):
+    """Execute `cmd` and validate the tri-state JSON command envelope."""
     try:
         result = subprocess.run(
             cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout
@@ -191,8 +169,8 @@ def _run_probe(agy_path, command, model=None, effort=None, timeout=_PROBE_TIMEOU
 
     if result.returncode != 0:
         stderr = result.stderr.strip()
-        detail = "agy -p \"/{}\" --output-format json exited {}{}".format(
-            command, result.returncode, " ({})".format(stderr) if stderr else ""
+        detail = "{} exited {}{}".format(
+            cmd_label, result.returncode, " ({})".format(stderr) if stderr else ""
         )
         return {"state": "unknown", "command": command, "data": None, "detail": detail}
 
@@ -242,6 +220,47 @@ def _run_probe(agy_path, command, model=None, effort=None, timeout=_PROBE_TIMEOU
         }
 
     return {"state": "ok", "command": command, "data": envelope_command["data"], "detail": None}
+
+
+def _run_probe(agy_path, command, model=None, effort=None, timeout=_PROBE_TIMEOUT_SECONDS):
+    """Run `_probe_command(...)` and return a tri-state result:
+
+        {"state": "ok", "command": command, "data": {...}, "detail": None}
+        {"state": "unknown", "command": command, "data": None, "detail": "..."}
+
+    "ok" is returned ONLY when every one of the following holds: the
+    process started and exited within `timeout`; it exited 0; stdout
+    parsed as a JSON object; that object carried a `"command"` object; that
+    object's `"name"` matches the `command` that was actually requested
+    (never trusted blindly — a mismatched name means either a different
+    answer altogether or an envelope shape this function does not
+    understand, and either way "ok" would be a guess); and a `"data"` key
+    was present (even if its value is an empty object — `/skills` on an
+    account with none registered is a legitimate empty answer, not a
+    failure).
+
+    Every other outcome — including a non-zero exit, a timeout, agy not
+    being on PATH, unparseable JSON, a missing or malformed `"command"`
+    object, or a name mismatch — is "unknown". Never conflated with a
+    positive answer; never conflated with a definite negative either
+    (there is no negative state here — a read-only probe either answers or
+    it does not)."""
+    cmd = _probe_command(agy_path, command, model=model, effort=effort)
+    cmd_label = 'agy -p "/{}" --output-format json'.format(command)
+    return _run_json_command_probe(cmd, command, cmd_label, timeout=timeout)
+
+
+def _usage_command(agy_path):
+    """Build `agy usage --json`'s argv (native subcommand added in agy 1.5.22).
+    Pure — no I/O."""
+    return [agy_path, "usage", "--json"]
+
+
+def _run_usage(agy_path, timeout=_PROBE_TIMEOUT_SECONDS):
+    """Run native `agy usage --json` and return the same tri-state result
+    shape as `_run_probe` (`command.name == "usage"`, `"data"` key present)."""
+    cmd = _usage_command(agy_path)
+    return _run_json_command_probe(cmd, "usage", "agy usage --json", timeout=timeout)
 
 
 def _models_command(agy_path):
