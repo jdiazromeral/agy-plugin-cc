@@ -312,5 +312,96 @@ class RunModelsTest(unittest.TestCase):
         self.assertIsNone(result["models"])
 
 
+class UsageCommandVectorTest(unittest.TestCase):
+    """`_usage_command` is pure — no I/O. `agy usage --json` is the native
+    subcommand added in agy 1.5.22."""
+
+    def test_vector_is_usage_json(self):
+        self.assertEqual(probe._usage_command("agy"), ["agy", "usage", "--json"])
+
+
+class RunUsageTest(unittest.TestCase):
+    def test_run_usage_passes_devnull_stdin(self):
+        envelope = '{"command":{"name":"usage","data":{"groups":[]}}}'
+        with mock.patch.object(probe.subprocess, "run", return_value=_result(stdout=envelope)) as mock_run:
+            probe._run_usage("agy")
+
+        mock_run.assert_called_once()
+        args, kwargs = mock_run.call_args
+        self.assertEqual(args[0], ["agy", "usage", "--json"])
+        self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL)
+
+    def test_ok_state_returns_usage_data(self):
+        envelope = '{"command":{"name":"usage","data":{"groups":[{"name":"Gemini"}]}}}'
+        with mock.patch.object(probe.subprocess, "run", return_value=_result(stdout=envelope)):
+            result = probe._run_usage("agy")
+
+        self.assertEqual(result["state"], "ok")
+        self.assertEqual(result["command"], "usage")
+        self.assertEqual(result["data"], {"groups": [{"name": "Gemini"}]})
+        self.assertIsNone(result["detail"])
+
+    def test_non_zero_exit_is_unknown(self):
+        with mock.patch.object(
+            probe.subprocess, "run",
+            return_value=_result(returncode=1, stderr="Error: usage failed"),
+        ):
+            result = probe._run_usage("agy")
+
+        self.assertEqual(result["state"], "unknown")
+        self.assertEqual(result["command"], "usage")
+        self.assertIsNone(result["data"])
+        self.assertIn("usage failed", result["detail"])
+
+    def test_unparseable_json_is_unknown(self):
+        with mock.patch.object(probe.subprocess, "run", return_value=_result(stdout="not json")):
+            result = probe._run_usage("agy")
+
+        self.assertEqual(result["state"], "unknown")
+        self.assertIsNone(result["data"])
+
+    def test_missing_command_key_is_unknown(self):
+        with mock.patch.object(probe.subprocess, "run", return_value=_result(stdout='{"status":"SUCCESS"}')):
+            result = probe._run_usage("agy")
+
+        self.assertEqual(result["state"], "unknown")
+        self.assertIn("command", result["detail"])
+
+    def test_command_name_mismatch_is_unknown(self):
+        envelope = '{"command":{"name":"model","data":{}}}'
+        with mock.patch.object(probe.subprocess, "run", return_value=_result(stdout=envelope)):
+            result = probe._run_usage("agy")
+
+        self.assertEqual(result["state"], "unknown")
+        self.assertIn("usage", result["detail"])
+        self.assertIn("model", result["detail"])
+
+    def test_missing_data_key_is_unknown(self):
+        envelope = '{"command":{"name":"usage"}}'
+        with mock.patch.object(probe.subprocess, "run", return_value=_result(stdout=envelope)):
+            result = probe._run_usage("agy")
+
+        self.assertEqual(result["state"], "unknown")
+
+    def test_timeout_is_unknown(self):
+        with mock.patch.object(
+            probe.subprocess, "run",
+            side_effect=subprocess.TimeoutExpired(cmd=["agy", "usage", "--json"], timeout=20),
+        ):
+            result = probe._run_usage("agy")
+
+        self.assertEqual(result["state"], "unknown")
+        self.assertIsNone(result["data"])
+
+    def test_agy_not_on_path_is_unknown(self):
+        with mock.patch.object(
+            probe.subprocess, "run", side_effect=FileNotFoundError("no such file: agy"),
+        ):
+            result = probe._run_usage("agy")
+
+        self.assertEqual(result["state"], "unknown")
+        self.assertIsNone(result["data"])
+
+
 if __name__ == "__main__":
     unittest.main()

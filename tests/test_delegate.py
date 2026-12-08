@@ -17,6 +17,8 @@ background launch:
     foreground resume (genuine and silent-fallback), and one background
     end-to-end path. The real agy is never invoked.
 """
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -27,6 +29,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "plugins" / "agy" / "scripts"))
@@ -175,6 +179,44 @@ class ResumeSilentFallbackTest(unittest.TestCase):
         # The silent-fallback job's wrong new conversation must never be
         # recorded as a successful delegate conversation.
         self.assertIsNone(delegate_jobs[0]["conversation"])
+
+
+class ResumeHardFailNotFoundTest(unittest.TestCase):
+    """agy 1.5.20+ hard-fails on an unknown `--conversation` (returncode 1,
+    `error: conversation "<uuid>" not found` on stderr, empty stdout) instead
+    of silently falling back to a brand-new conversation."""
+
+    def test_hard_fail_unknown_conversation_records_not_found_and_exits_1(self):
+        missing_uuid = "00000000-0000-4000-8000-000000000000"
+        stderr_bytes = (
+            'error: conversation "{}" not found\n'.format(missing_uuid).encode("utf-8")
+        )
+
+        def fake_run(cmd, **kwargs):
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=stderr_bytes)
+
+        with tempfile.TemporaryDirectory() as repo, _ScopedPluginData():
+            repo_root = Path(repo) / "my-repo"
+            repo_root.mkdir()
+            stdout_buf = io.StringIO()
+            stderr_buf = io.StringIO()
+            with mock.patch.object(delegate.subprocess, "run", side_effect=fake_run), \
+                    contextlib.redirect_stdout(stdout_buf), \
+                    contextlib.redirect_stderr(stderr_buf):
+                rc = delegate._run_live_delegate(
+                    str(repo_root), "keep going", None, None, missing_uuid
+                )
+            jobs = state.list_jobs(str(repo_root))
+
+        self.assertEqual(rc, 1)
+        self.assertEqual(stdout_buf.getvalue(), "")
+        self.assertIn(
+            'error: conversation "{}" not found'.format(missing_uuid),
+            stderr_buf.getvalue(),
+        )
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["status"], "error: conversation not found")
+        self.assertIsNone(jobs[0]["conversation"])
 
 
 class GenuineResumeTest(unittest.TestCase):
@@ -333,9 +375,9 @@ class CommandVectorTest(unittest.TestCase):
             "--disable-slash-commands",
             "--dangerously-skip-permissions",
             "--sandbox",
-            "--new-project",
             "--log-file", "/tmp/x.log",
         ])
+        self.assertNotIn("--new-project", cmd)
 
     def test_fresh_vector_never_carries_agent_or_conversation_flags(self):
         cmd = delegate._agy_command("do the task", "/tmp/x.log")
@@ -590,7 +632,7 @@ class DelegateLaunchSeamTest(unittest.TestCase):
         cmd, cwd, stdout_path = calls[0]
         self.assertEqual(cwd, str(repo_root))
         self.assertNotIn("--agent", cmd)
-        self.assertIn("--new-project", cmd)
+        self.assertNotIn("--new-project", cmd)
         # The detached run's captured stdout is the only signal /agy:status
         # and /agy:result have, and both read it as an **event stream**.
         self.assertEqual(cmd[-2:], ["--output-format", "stream-json"])

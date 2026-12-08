@@ -2,7 +2,7 @@
 a vendored agent findable by `agy`.
 
 The regression these guard: the vendored agents ship at
-`plugins/agy/agents/<name>/agent.md`, but `agy` resolves a workspace-scoped
+`plugins/agy/agy-agents/<name>/agent.md`, but `agy` resolves a workspace-scoped
 agent only from `{cwd}/.agents/agents/<name>/agent.md` (Finding B). Nothing
 bridged the two, so every `/agy:review` silently fell back to agy's default
 agent. Assertions here are on the **exact placement** — a "close enough" path
@@ -23,21 +23,27 @@ from companion.agent_workspace import AgentWorkspaceError  # noqa: E402
 
 _REVIEW = "agy-review"
 _ADVERSARIAL = "agy-adversarial-review"
+_ADVISOR = "agy-advisor"
 
 
 class VendoredAgentPathTest(unittest.TestCase):
-    def test_both_shipped_agents_resolve_to_real_files(self):
+    def test_all_shipped_agents_resolve_to_real_files(self):
         """If this fails, the plugin cannot bind anything — either an agent
         was moved/renamed, or this module's parents[2] hop is wrong."""
-        for name in (_REVIEW, _ADVERSARIAL):
+        for name in (_REVIEW, _ADVERSARIAL, _ADVISOR):
             path = agent_workspace.vendored_agent_path(name)
             self.assertTrue(path.is_file(), "vendored agent missing: {}".format(path))
 
     def test_resolved_path_is_the_documented_shipping_location(self):
         self.assertEqual(
             agent_workspace.vendored_agent_path(_REVIEW),
-            REPO_ROOT / "plugins" / "agy" / "agents" / _REVIEW / "agent.md",
+            REPO_ROOT / "plugins" / "agy" / "agy-agents" / _REVIEW / "agent.md",
         )
+
+    def test_claude_agents_dir_contains_only_agy_delegate(self):
+        agents_dir = REPO_ROOT / "plugins" / "agy" / "agents"
+        entries = sorted(p.name for p in agents_dir.iterdir())
+        self.assertEqual(entries, ["agy-delegate.md"])
 
 
 class MaterializeTest(unittest.TestCase):

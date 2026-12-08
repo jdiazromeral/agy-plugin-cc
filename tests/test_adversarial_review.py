@@ -25,8 +25,8 @@ from unittest import mock
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COMPANION = REPO_ROOT / "plugins" / "agy" / "scripts" / "agy_companion.py"
 FAKE_AGY_SOURCE = Path(__file__).resolve().parent / "fake_agy.py"
-AGENT_MD = REPO_ROOT / "plugins" / "agy" / "agents" / "agy-adversarial-review" / "agent.md"
-AGY_REVIEW_AGENT_MD = REPO_ROOT / "plugins" / "agy" / "agents" / "agy-review" / "agent.md"
+AGENT_MD = REPO_ROOT / "plugins" / "agy" / "agy-agents" / "agy-adversarial-review" / "agent.md"
+AGY_REVIEW_AGENT_MD = REPO_ROOT / "plugins" / "agy" / "agy-agents" / "agy-review" / "agent.md"
 REAL_FIXTURE = (
     REPO_ROOT / "tests" / "fixtures" / "adversarial_review" / "2026-07-30-run1.ndjson"
 )
@@ -149,7 +149,7 @@ class AgentNameInCommandVectorTest(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--agent") + 1], "agy-adversarial-review")
         self.assertNotIn("agy-review", cmd)
         self.assertIn("--sandbox", cmd)
-        self.assertIn("--new-project", cmd)
+        self.assertNotIn("--new-project", cmd)
         self.assertIn("--log-file", cmd)
         self.assertIn("--disable-slash-commands", cmd)
 

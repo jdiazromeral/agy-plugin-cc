@@ -216,7 +216,7 @@ class AgyVersionFloorTest(unittest.TestCase):
                 bin_dir,
                 behavior="authenticated_with_agents",
                 extra_args=["--json"],
-                agy_version="1.3.0",
+                agy_version="1.5.26",
             )
 
         payload = json.loads(result.stdout)
@@ -241,16 +241,28 @@ class AgyVersionFloorTest(unittest.TestCase):
         payload = json.loads(result.stdout)
         self.assertFalse(payload["agy"]["version_supported"])
 
-    def test_min_agy_version_is_1_2_7(self):
-        """The floor moved to 1.2.7 (see MIN_AGY_VERSION's comment in
-        setup.py, modernize-127 M4 entry): below 1.2.7 the default tool
-        baseline differs from 1.2.7's (which retired find_by_name,
-        grep_search, and list_dir from it), so a declared `tools:` list on
-        the vendored review agents would behave differently on an older
-        binary, and this repo supports one agy binary at a time with no
-        dual code path."""
-        self.assertEqual(setup_module.MIN_AGY_VERSION, (1, 2, 7))
-        self.assertEqual(setup_module.MIN_AGY_VERSION_STR, "1.2.7")
+    def test_min_agy_version_is_1_5_22(self):
+        """The floor moved to 1.5.22 (native `agy usage --json`, positive
+        zero-quota unknown-agent bind proof, `--new-project` unnecessary,
+        and hard-fail `--conversation`)."""
+        self.assertEqual(setup_module.MIN_AGY_VERSION, (1, 5, 22))
+        self.assertEqual(setup_module.MIN_AGY_VERSION_STR, "1.5.22")
+
+    def test_1_2_7_is_now_below_the_floor(self):
+        """1.2.7 was the previous floor. Now that the floor is 1.5.22, a
+        binary previously AT the old floor must report below the new one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp)
+            _install_fake_agy(bin_dir)
+            result = _run_setup(
+                bin_dir,
+                behavior="authenticated_with_agents",
+                extra_args=["--json"],
+                agy_version="1.2.7",
+            )
+
+        payload = json.loads(result.stdout)
+        self.assertFalse(payload["agy"]["version_supported"])
 
     def test_1_1_11_is_now_below_the_floor(self):
         """1.1.11 was the previous floor (see the AgyVersionFloorTest class
@@ -328,26 +340,13 @@ class StreamJsonCapabilityTest(unittest.TestCase):
 
 class ReviewAgentBindTest(unittest.TestCase):
     """The setup doctor's bind check for the vendored `agy-review` agent
-    (`plugins/agy/agents/agy-review/agent.md`): `agy agents` only ever lists
-    GLOBAL custom agents, so it can never see this
-    workspace-scoped agent. The doctor instead uses the free `--model
-    <invalid>` bind probe from docs/review-schema-verdict.md Finding A,
-    reading the fake agy's --log-file — never stdout or the exit code.
+    (`plugins/agy/agy-agents/agy-review/agent.md`): `agy agents` only ever
+    lists GLOBAL custom agents, so it can never see this workspace-scoped
+    agent. On agy 1.5.22+, probing with `--agent agy-setup-probe-unknown`
+    exits 1 at zero quota with stderr listing `(available: ..., agy-review)`,
+    providing a positive bind proof."""
 
-    The probe can only ever DISPROVE a **bind**, never prove
-    one — the zero-quota `--model <invalid>` path exits before any
-    conversation is created, so a `Created conversation` line (the only
-    genuine positive **bind proof**) is structurally unreachable here. The
-    real free-probe shape (agent resolution reached, no fallback line) used
-    to be misread as "bound"; it is now correctly "unknown", and the human
-    report must not claim the agent bound or that /agy:review "will work"."""
-
-    def test_reports_unknown_when_the_probe_shows_no_fallback(self):
-        """"bind_probe_no_fallback" (renamed from "bind_probe_bound") is the
-        REAL free-probe shape: `printmode.go` agent-resolution lines, no
-        fallback line, no `Created conversation` line. Before that was understood, this
-        state was misreported as "bound" on the strength of the printmode.go
-        lines alone — a claim the zero-quota probe cannot actually support."""
+    def test_reports_bound_when_agy_review_in_available_agents(self):
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp)
             _install_fake_agy(bin_dir)
@@ -355,31 +354,26 @@ class ReviewAgentBindTest(unittest.TestCase):
                 bin_dir,
                 behavior="authenticated_with_agents",
                 extra_args=["--json"],
-                bind_probe_behavior="bind_probe_no_fallback",
+                bind_probe_behavior="bind_probe_bound",
             )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)
-        self.assertEqual(payload["review_bind"]["state"], "unknown")
-        self.assertNotEqual(payload["review_bind"]["state"], "bound")
+        self.assertEqual(payload["review_bind"]["state"], "bound")
+        self.assertIn("agy-review", payload["review_bind"]["detail"])
 
-    def test_human_report_does_not_claim_bound_or_will_work_when_no_fallback_detected(self):
+    def test_human_report_shows_bound_when_agy_review_discovered(self):
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp)
             _install_fake_agy(bin_dir)
             result = _run_setup(
                 bin_dir,
                 behavior="authenticated_with_agents",
-                bind_probe_behavior="bind_probe_no_fallback",
+                bind_probe_behavior="bind_probe_bound",
             )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        lowered = result.stdout.lower()
-        self.assertIn("agy-review", lowered)
-        self.assertNotIn("agy-review agent: bound", result.stdout)
-        self.assertNotIn("will work", lowered)
-        self.assertIn("agent fallback", lowered)
-        self.assertIn("unknown", lowered)
+        self.assertIn("agy-review agent: bound (", result.stdout)
 
     def test_reports_not_bound_with_actionable_guidance_when_the_agent_falls_back(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -411,7 +405,7 @@ class ReviewAgentBindTest(unittest.TestCase):
         self.assertIn("not bound", lowered)
         self.assertIn("/agy:review will not work", lowered)
         # Actionable guidance: what the user should check.
-        self.assertIn("agent.md", lowered)
+        self.assertIn("plugins/agy/agy-agents/agy-review/agent.md", lowered)
         self.assertIn("version", lowered)
 
     def test_bind_probe_is_skipped_cleanly_when_agy_is_not_installed(self):
@@ -436,19 +430,17 @@ class ReviewAgentBindTest(unittest.TestCase):
                 bin_dir,
                 behavior="agents_list_fails",
                 extra_args=["--json"],
-                bind_probe_behavior="bind_probe_no_fallback",
+                bind_probe_behavior="bind_probe_bound",
             )
 
         payload = json.loads(result.stdout)
         self.assertEqual(payload["agents"]["state"], "error")
-        self.assertEqual(payload["review_bind"]["state"], "unknown")
+        self.assertEqual(payload["review_bind"]["state"], "bound")
 
     def test_reports_unknown_when_the_probe_log_carries_no_signal_at_all(self):
-        """The defect this mission fixes, live-observed on 2026-07-30:
-        `_bind_check` used to infer "bound" from the mere absence of a
-        fallback line, so an empty/no-signal log — zero evidence either
-        way — silently passed as a confirmed bind. It must now report
-        "unknown", distinct from both "bound" and "not_bound"."""
+        """When stderr lacks `(available: ...)` and the log carries no signal
+        either way, the doctor must report "unknown", distinct from both
+        "bound" and "not_bound"."""
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp)
             _install_fake_agy(bin_dir)
@@ -495,23 +487,18 @@ class BindProbeCommandVectorTest(unittest.TestCase):
         self.assertEqual(cmd, [
             "agy", "-p", setup_module._BIND_PROBE_PROMPT,
             "--disable-slash-commands",
-            "--agent", setup_module._REVIEW_AGENT_NAME,
-            "--model", setup_module._BIND_PROBE_MODEL,
+            "--agent", setup_module._BIND_PROBE_UNKNOWN_AGENT,
             "--sandbox",
-            "--new-project",
             "--log-file", "/tmp/agy.log",
             "--print-timeout",
             launch._print_timeout_arg(setup_module._BIND_PROBE_TIMEOUT_SECONDS),
         ])
+        self.assertNotIn("--new-project", cmd)
+        self.assertNotIn("--model", cmd)
 
     def test_carries_print_timeout_for_fidelity_with_reviews_real_vector(self):
         """`_probe_review_bind`'s docstring states fidelity to the real
-        `review._agy_command` vector is "the whole point" of this probe.
-        `--print-timeout` can never functionally matter here (this probe
-        always exits on local `--model` validation before any conversation
-        is created — Finding A), but omitting a flag the real vector always
-        carries now would be exactly the silent divergence that docstring
-        warns against, for a flag that costs nothing to add."""
+        `review._agy_command` vector is "the whole point" of this probe."""
         cmd = setup_module._bind_probe_command("agy", "/tmp/agy.log")
         self.assertIn("--print-timeout", cmd)
         # Must carry a unit, never a bare integer (agy exit-2 crash) — same
@@ -813,6 +800,22 @@ class QuotaReportTest(unittest.TestCase):
                 extra_args=["--json"],
                 agy_version=setup_module.MIN_AGY_VERSION_STR,
                 probe_behavior="probe_error",
+            )
+
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["quota"]["state"], "unknown")
+        self.assertIsNone(payload["quota"]["groups"])
+
+    def test_unknown_on_wrong_command_name_in_usage_envelope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp)
+            _install_fake_agy(bin_dir)
+            result = _run_setup(
+                bin_dir,
+                behavior="authenticated_with_agents",
+                extra_args=["--json"],
+                agy_version=setup_module.MIN_AGY_VERSION_STR,
+                probe_behavior="probe_wrong_name",
             )
 
         payload = json.loads(result.stdout)

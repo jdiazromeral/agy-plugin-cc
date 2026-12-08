@@ -428,6 +428,10 @@ class AgyCommandVectorRequestsEventStreamTest(unittest.TestCase):
         cmd = review._agy_command("prompt text", "/tmp/agy.log")
         self.assertIn("--disable-slash-commands", cmd)
 
+    def test_command_vector_omits_new_project(self):
+        cmd = review._agy_command("prompt text", "/tmp/agy.log")
+        self.assertNotIn("--new-project", cmd)
+
 
 class PromptTextTest(unittest.TestCase):
     def test_prompt_no_longer_carries_the_m2_placeholder(self):

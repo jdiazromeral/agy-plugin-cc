@@ -352,6 +352,7 @@ class ForegroundVectorPrintTimeoutTest(unittest.TestCase):
 
         value = self._assert_print_timeout_precedes(calls[0], delegate._AGY_TIMEOUT_SECONDS)
         self.assertEqual(value, "290s")
+        self.assertNotIn("--new-project", calls[0])
 
     def test_delegate_custom_timeout_moves_the_derived_value_with_it(self):
         args = _parse_args(delegate, ["do a task", "--timeout", "45"])
@@ -395,6 +396,7 @@ class ForegroundVectorPrintTimeoutTest(unittest.TestCase):
         )
         value = self._assert_print_timeout_precedes(cmd, review._AGY_TIMEOUT_SECONDS)
         self.assertEqual(value, "290s")
+        self.assertNotIn("--new-project", cmd)
 
     def test_review_custom_timeout_moves_the_derived_value_with_it(self):
         cmd = self._run_review_and_capture_cmd(
@@ -433,6 +435,7 @@ class BackgroundVectorPrintTimeoutTest(unittest.TestCase):
             cmd[cmd.index("--print-timeout") + 1], launch._BACKGROUND_PRINT_TIMEOUT_ARG
         )
         self.assertEqual(launch._BACKGROUND_PRINT_TIMEOUT_ARG, "24h")
+        self.assertNotIn("--new-project", cmd)
 
     def test_review_background_command_vector(self):
         cmd = review._agy_command(
@@ -442,6 +445,7 @@ class BackgroundVectorPrintTimeoutTest(unittest.TestCase):
         self.assertEqual(
             cmd[cmd.index("--print-timeout") + 1], launch._BACKGROUND_PRINT_TIMEOUT_ARG
         )
+        self.assertNotIn("--new-project", cmd)
 
     def test_delegate_background_launch_seam_carries_it(self):
         """Through `_run_background_delegate`'s spawn seam — no subprocess,

@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-AGENT_MD = REPO_ROOT / "plugins" / "agy" / "agents" / "agy-review" / "agent.md"
+AGENT_MD = REPO_ROOT / "plugins" / "agy" / "agy-agents" / "agy-review" / "agent.md"
 ADVERSARIAL_AGENT_MD = (
-    REPO_ROOT / "plugins" / "agy" / "agents" / "agy-adversarial-review" / "agent.md"
+    REPO_ROOT / "plugins" / "agy" / "agy-agents" / "agy-adversarial-review" / "agent.md"
 )
 NOTICE = REPO_ROOT / "NOTICE"
 LICENSE = REPO_ROOT / "LICENSE"

@@ -36,7 +36,7 @@ from unittest import mock
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COMPANION = REPO_ROOT / "plugins" / "agy" / "scripts" / "agy_companion.py"
 FAKE_AGY_SOURCE = Path(__file__).resolve().parent / "fake_agy.py"
-AGENT_MD = REPO_ROOT / "plugins" / "agy" / "agents" / "agy-advisor" / "agent.md"
+AGENT_MD = REPO_ROOT / "plugins" / "agy" / "agy-agents" / "agy-advisor" / "agent.md"
 COMMAND_MD = REPO_ROOT / "plugins" / "agy" / "commands" / "advise.md"
 
 sys.path.insert(0, str(REPO_ROOT / "plugins" / "agy" / "scripts"))
