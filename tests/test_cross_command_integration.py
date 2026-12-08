@@ -167,17 +167,11 @@ class CrossCommandIntegrationTest(unittest.TestCase):
 
         # --- launch a review job that stays running -------------------------
         review_env = dict(self.env)
-        # "review_bound_valid" writes a bound log AND a full event stream
-        # (init + result, SUCCESS) now that review._agy_command
-        # always request --output-format stream-json — so it models a job
-        # that has already completed, not one still running. "review_stream_no_result"
-        # writes the same bound log but a genuinely truncated event stream
-        # (init + step_update, no result event), which is what a still-running
-        # background review actually looks like on disk: status.derive_status
-        # only calls a job "completed" once a result event with SUCCESS has
-        # landed (plugins/agy/scripts/companion/status.py), so this is the
-        # fixture that models "running" with the stream requested.
-        review_env["FAKE_AGY_BEHAVIOR"] = "review_stream_no_result"
+        # "review_background_running" writes a bound log and partial event
+        # stream (init + step_update, no result event) and stays alive until
+        # /agy:cancel terminates it — modelling a genuinely running background
+        # review job whose PID probes alive in status.build_job_row.
+        review_env["FAKE_AGY_BEHAVIOR"] = "review_background_running"
         review_result = subprocess.run(
             [sys.executable, str(COMPANION), "review", "--background"],
             cwd=str(self.repo), env=review_env, capture_output=True, text=True, timeout=10,

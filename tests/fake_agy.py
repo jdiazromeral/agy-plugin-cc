@@ -481,6 +481,34 @@ def _review_launch(argv):
         sys.stdout.write("not an event stream at all, just garbage text\n")
         return 0
 
+    if BEHAVIOR == "review_background_running":
+        # Bound, writes a live partial stream (init + step_update, no result
+        # event), flushes, and stays alive until signalled (or bounded sleep)
+        # so cross-command status/result/cancel integration tests exercise a
+        # genuinely running process rather than an already-exited PID.
+        import time
+
+        with open(log_file, "w", encoding="utf-8") as handle:
+            handle.write(_BOUND_LOG_TEMPLATE.format(uuid="88888888-8888-8888-8888-888888888888"))
+        agent_name = _requested_agent(argv) or "agy-review"
+        init_event = json.dumps({
+            "event": "init",
+            "conversation_id": "88888888-8888-8888-8888-888888888888",
+            "init": {"cwd": os.getcwd(), "agent": agent_name},
+        })
+        step_event = json.dumps({
+            "event": "step_update",
+            "step_update": {"step_index": 0, "step_type": "user_input", "state": "DONE"},
+        })
+        sys.stdout.write(_stdout_for(
+            argv,
+            init_event + "\n" + step_event + "\n",
+            '{"findings": [',
+        ))
+        sys.stdout.flush()
+        time.sleep(15)
+        return 0
+
     if BEHAVIOR == "review_stream_no_result":
         # Bound, and stdout is a genuine but truncated **event stream** —
         # an init event and one step update, then nothing — never reaching
