@@ -21,7 +21,12 @@ import time
 from companion import repo as repo_arg
 from companion import state
 from companion.git import GitTargetError, ensure_git_repository
-from companion.status import STATUS_CANCELLED, STATUS_RUNNING, build_job_row
+from companion.status import (
+    STATUS_CANCELLED,
+    STATUS_EXITED_WITHOUT_RESULT,
+    STATUS_RUNNING,
+    build_job_row,
+)
 
 HELP = "Cancel a running background agy job for this repo."
 
@@ -165,7 +170,10 @@ def _cancel_if_still_running(repo_root, job):
     leaves the now-terminal status untouched and returns (False, fresh_row)
     so the caller can report that actual status instead."""
     fresh_row = build_job_row(job)
-    if fresh_row["status"] != STATUS_RUNNING:
+    # A process we just terminated with SIGTERM/SIGKILL has no live PID and no
+    # result event, so build_job_row derives STATUS_EXITED_WITHOUT_RESULT — that
+    # is the expected post-kill state, not a late-arriving result event.
+    if fresh_row["status"] not in (STATUS_RUNNING, STATUS_EXITED_WITHOUT_RESULT):
         return False, fresh_row
     state.upsert_job(repo_root, {"id": job["id"], "status": STATUS_CANCELLED})
     return True, fresh_row
