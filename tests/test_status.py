@@ -24,9 +24,12 @@ sys.path.insert(0, str(REPO_ROOT / "plugins" / "agy" / "scripts"))
 from companion import status  # noqa: E402
 from companion.agy_log import find_conversation  # noqa: E402
 from companion.status import (  # noqa: E402
+    CONVERSATION_NOT_FOUND_LOG_RE,
     STATUS_CANCELLED,
     STATUS_COMPLETED,
+    STATUS_CONVERSATION_NOT_FOUND,
     STATUS_CRASHED,
+    STATUS_EXITED_WITHOUT_RESULT,
     STATUS_RUNNING,
     STATUS_SILENT_FALLBACK,
     build_job_row,
@@ -51,6 +54,11 @@ _SILENT_FALLBACK_LOG = (
     'W0101 00:00:00.000000       1 printmode.go:166] Agent "agy-review" not found, '
     "falling back to default\n"
 )
+
+_CONVERSATION_NOT_FOUND_LOG = (
+    "I0101 00:00:00.000000       1 printmode.go:108] resolving agent\n"
+    'E0101 00:00:00.000000       1 printmode.go:199] Print mode: conversation "{}" not found\n'
+).format(_BOUND_UUID)
 
 
 def _result_event_ndjson(status, response=None, conversation_id=_BOUND_UUID, usage=None):
@@ -114,6 +122,17 @@ class DeriveStatusTest(unittest.TestCase):
         else was captured."""
         stream = _result_event_stream("SUCCESS", response="a review")
         self.assertEqual(derive_status(_SILENT_FALLBACK_LOG, stream), STATUS_SILENT_FALLBACK)
+
+    def test_conversation_not_found_log_line_derives_conversation_not_found(self):
+        self.assertIsNotNone(CONVERSATION_NOT_FOUND_LOG_RE.search(_CONVERSATION_NOT_FOUND_LOG))
+        self.assertEqual(
+            derive_status(_CONVERSATION_NOT_FOUND_LOG, None),
+            STATUS_CONVERSATION_NOT_FOUND,
+        )
+
+    def test_fallback_still_wins_over_conversation_not_found(self):
+        combined = _SILENT_FALLBACK_LOG + _CONVERSATION_NOT_FOUND_LOG
+        self.assertEqual(derive_status(combined, None), STATUS_SILENT_FALLBACK)
 
 
 class FindConversationTest(unittest.TestCase):
@@ -410,6 +429,49 @@ class BuildJobRowTest(unittest.TestCase):
                 "cache_read_tokens": 0, "total_tokens": 13743,
             },
         )
+
+    # --- liveness / exited without result --------------------------------
+
+    def test_dead_pid_with_no_result_event_derives_exited_without_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_file = self._write_log(tmp, _RUNNING_LOG)
+            job = {
+                "id": "job-dead-pid", "kind": "review", "status": "running",
+                "log_file": log_file, "pid": 4242, "session_id": "sess-old",
+                "created_at": "2026-01-01T00:00:00+00:00",
+            }
+            future_now = datetime(2026, 1, 1, 1, 0, 0, tzinfo=timezone.utc)
+            with mock.patch.object(status, "_pid_is_alive", return_value=False):
+                row = build_job_row(job, now=future_now, current_session_id="sess-current")
+
+        self.assertEqual(row["status"], STATUS_EXITED_WITHOUT_RESULT)
+        self.assertFalse(row["orphan"])
+        self.assertIsNone(row["stall"])
+
+    def test_alive_pid_with_no_result_event_stays_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_file = self._write_log(tmp, _RUNNING_LOG)
+            job = {
+                "id": "job-alive-pid", "kind": "review", "status": "running",
+                "log_file": log_file, "pid": 4242,
+                "created_at": "2026-01-01T00:00:00+00:00",
+            }
+            with mock.patch.object(status, "_pid_is_alive", return_value=True):
+                row = build_job_row(job)
+
+        self.assertEqual(row["status"], STATUS_RUNNING)
+
+    def test_none_pid_with_no_result_event_stays_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_file = self._write_log(tmp, _RUNNING_LOG)
+            job = {
+                "id": "job-none-pid", "kind": "review", "status": "running",
+                "log_file": log_file, "pid": None,
+                "created_at": "2026-01-01T00:00:00+00:00",
+            }
+            row = build_job_row(job)
+
+        self.assertEqual(row["status"], STATUS_RUNNING)
 
 
 class OrphanDerivationTest(unittest.TestCase):

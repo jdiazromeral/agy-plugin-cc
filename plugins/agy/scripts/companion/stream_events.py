@@ -97,6 +97,7 @@ class EventStream:
     structured_output: Optional[Dict[str, Any]] = None
     denied_actions: Tuple[Dict[str, Any], ...] = ()
     command: Optional[Dict[str, Any]] = None
+    finished_reason: Optional[str] = None
 
     def parsed_response(self):
         """**Tolerant parse** of `response` as JSON. Returns the parsed
@@ -139,6 +140,7 @@ def parse_event_stream(text):
     structured_output = None
     denied_actions = ()
     command = None
+    finished_reason = None
     step_updates = []
 
     for line in text.splitlines():
@@ -179,6 +181,7 @@ def parse_event_stream(text):
             error = payload.get("error")
             structured_output = payload.get("structured_output")
             denied_actions = tuple(payload.get("denied_actions") or ())
+            finished_reason = payload.get("finished_reason")
             # The terminal result event carries its own `command` key on a
             # read-only slash-command run too (see
             # tests/fixtures/command_result/PROVENANCE.md) -- only overwrite
@@ -199,6 +202,7 @@ def parse_event_stream(text):
         structured_output=structured_output,
         denied_actions=denied_actions,
         command=command,
+        finished_reason=finished_reason,
     )
 
 

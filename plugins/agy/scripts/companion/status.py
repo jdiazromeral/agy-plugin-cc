@@ -53,6 +53,7 @@ Reads only; never writes state, never touches `agy` or spawns anything.
 """
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -75,6 +76,10 @@ STATUS_COMPLETED = "completed"
 STATUS_ERROR = "error"
 STATUS_SILENT_FALLBACK = "error: silent fallback"
 STATUS_CRASHED = "error: bound but crashed"
+STATUS_CONVERSATION_NOT_FOUND = "error: conversation not found"
+STATUS_EXITED_WITHOUT_RESULT = "error: exited without result"
+
+CONVERSATION_NOT_FOUND_LOG_RE = re.compile(r'Print mode: conversation "[^"]+" not found')
 # A stored-only terminal status /agy:cancel writes (see companion.cancel).
 # The log format has no way to express "cancelled" — there is no babysitter
 # process to write anything to it after the signal is sent — so a stored
@@ -250,6 +255,8 @@ def derive_status(log_text, event_stream=None):
     """
     if FALLBACK_RE.search(log_text):
         return STATUS_SILENT_FALLBACK
+    if CONVERSATION_NOT_FOUND_LOG_RE.search(log_text):
+        return STATUS_CONVERSATION_NOT_FOUND
     result_status = event_stream.status if event_stream is not None else None
     if result_status == "SUCCESS":
         return STATUS_COMPLETED
@@ -342,6 +349,10 @@ def build_job_row(job, now=None, current_session_id=_UNSET):
         status_value = stored_status
     else:
         status_value = derive_status(log_text, event_stream)
+        if status_value == STATUS_RUNNING:
+            pid = job.get("pid")
+            if isinstance(pid, int) and not isinstance(pid, bool) and not _pid_is_alive(pid):
+                status_value = STATUS_EXITED_WITHOUT_RESULT
     conversation = find_conversation(log_text) or job.get("conversation")
     elapsed = _format_elapsed(job, status_value, log_file, now=now)
     usage = event_stream.usage if event_stream is not None else None

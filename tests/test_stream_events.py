@@ -105,6 +105,9 @@ class ParseEventStreamTest(unittest.TestCase):
     def test_command_absent_from_this_capture_is_none(self):
         self.assertIsNone(self.result.command)
 
+    def test_finished_reason_absent_from_this_capture_is_none(self):
+        self.assertIsNone(self.result.finished_reason)
+
 
 class DeniedActionsFixtureTest(unittest.TestCase):
     """`denied_actions` parsing, held against the real **denied action**
@@ -318,6 +321,21 @@ class EmptyAndMinimalStreamTest(unittest.TestCase):
         )
         result = parse_event_stream(line)
         self.assertEqual({"name": "usage", "data": {"x": 1}}, result.command)
+
+    def test_finished_reason_is_none_when_absent_from_the_result_event(self):
+        result_line = '{"event": "result", "result": {"status": "SUCCESS"}}'
+        result = parse_event_stream(result_line)
+        self.assertIsNone(result.finished_reason)
+
+    def test_finished_reason_is_populated_when_present_on_the_result_event(self):
+        for reason in ("print_timeout", "interrupted", "error"):
+            with self.subTest(finished_reason=reason):
+                result_line = (
+                    '{"event": "result", "result": {"status": "ERROR", '
+                    '"finished_reason": "' + reason + '", "error": "stopped"}}'
+                )
+                result = parse_event_stream(result_line)
+                self.assertEqual(result.finished_reason, reason)
 
 
 if __name__ == "__main__":
