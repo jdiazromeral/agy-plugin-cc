@@ -28,7 +28,8 @@ BRIEF
 ```
 
 Flags go after `advise` (`--dry-run` prints exactly what would be sent, without
-calling agy). The brief is limited to 16384 bytes; condense, do not paste a
+calling agy; `--json` emits JSON instead of plain text on both `--dry-run` and
+live runs). The brief is limited to 16384 bytes; condense, do not paste a
 transcript.
 
 **What must never go in a brief.** The brief leaves this machine and goes to a

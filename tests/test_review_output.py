@@ -68,6 +68,153 @@ class RenderReviewFixtureTest(unittest.TestCase):
 
         self.assertIn("calc.py", rendered)
 
+    def test_render_run3_includes_finding_body_between_table_and_verdict(self):
+        parsed = tolerant_parse(_load_fixture("2026-07-24-run3.stdout.txt"))
+        expected_body = parsed["findings"][0]["body"]
+
+        rendered = render_review(parsed)
+
+        self.assertIn(expected_body, rendered)
+        self.assertIn("### 1. [P0] ", rendered)
+        self.assertLess(rendered.index("| P0 |"), rendered.index("### 1. [P0] "))
+        self.assertLess(rendered.index(expected_body), rendered.index("Verdict:"))
+
+
+class RenderReviewSortingAndDetailsTest(unittest.TestCase):
+    def _make_parsed(self, findings):
+        return {
+            "ok": True,
+            "findings": findings,
+            "overall_correctness": "patch is incorrect",
+            "overall_explanation": "Multiple issues found.",
+            "overall_confidence_score": 0.9,
+        }
+
+    def test_unsorted_findings_render_in_p0_p1_p2_p_unknown_order_in_table_and_details(self):
+        findings = [
+            {
+                "priority": 2,
+                "title": "Medium issue",
+                "body": "Body for P2",
+                "confidence_score": 0.7,
+                "code_location": {"absolute_file_path": "p2.py", "line_range": {"start": 10, "end": 12}},
+            },
+            {
+                "priority": 0,
+                "title": "Critical issue",
+                "body": "Body for P0",
+                "confidence_score": 1.0,
+                "code_location": {"absolute_file_path": "p0.py", "line_range": {"start": 1, "end": 2}},
+            },
+            {
+                "priority": None,
+                "title": "Unknown priority issue",
+                "body": "Body for P?",
+                "confidence_score": 0.5,
+                "code_location": {"absolute_file_path": "pq.py", "line_range": {"start": 20, "end": 21}},
+            },
+            {
+                "priority": 1,
+                "title": "High issue",
+                "body": "Body for P1",
+                "confidence_score": 0.85,
+                "code_location": {"absolute_file_path": "p1.py", "line_range": {"start": 5, "end": 6}},
+            },
+        ]
+
+        rendered = render_review(self._make_parsed(findings))
+
+        table_part, rest = rendered.split("\n\n### 1.", 1)
+        table_rows = table_part.splitlines()[2:]
+        self.assertEqual(
+            [row.split("|")[1].strip() for row in table_rows],
+            ["P0", "P1", "P2", "P?"],
+        )
+
+        details_part, verdict_part = ("\n### 1." + rest).split("\n\nVerdict:", 1)
+        expected_details = (
+            "\n### 1. [P0] Critical issue (p0.py:1-2)\n"
+            "Body for P0\n\n"
+            "### 2. [P1] High issue (p1.py:5-6)\n"
+            "Body for P1\n\n"
+            "### 3. [P2] Medium issue (p2.py:10-12)\n"
+            "Body for P2\n\n"
+            "### 4. [P?] Unknown priority issue (pq.py:20-21)\n"
+            "Body for P?"
+        )
+        self.assertEqual(details_part, expected_details)
+        self.assertTrue(verdict_part.startswith(" patch is incorrect"))
+
+    def test_sort_is_stable_and_treats_bool_and_out_of_range_as_unknown_last(self):
+        findings = [
+            {
+                "priority": True,
+                "title": "Bool true",
+                "body": "bool true body",
+                "confidence_score": 0.5,
+                "code_location": None,
+            },
+            {
+                "priority": 1,
+                "title": "First P1",
+                "body": "first p1 body",
+                "confidence_score": 0.9,
+                "code_location": None,
+            },
+            {
+                "priority": 4,
+                "title": "Out of range 4",
+                "body": "range 4 body",
+                "confidence_score": 0.5,
+                "code_location": None,
+            },
+            {
+                "priority": False,
+                "title": "Bool false",
+                "body": "bool false body",
+                "confidence_score": 0.5,
+                "code_location": None,
+            },
+            {
+                "priority": 1,
+                "title": "Second P1",
+                "body": "second p1 body",
+                "confidence_score": 0.8,
+                "code_location": None,
+            },
+        ]
+
+        rendered = render_review(self._make_parsed(findings))
+
+        self.assertIn("### 1. [P1] First P1\nfirst p1 body", rendered)
+        self.assertIn("### 2. [P1] Second P1\nsecond p1 body", rendered)
+        self.assertIn("### 3. [P?] Bool true\nbool true body", rendered)
+        self.assertIn("### 4. [P?] Out of range 4\nrange 4 body", rendered)
+        self.assertIn("### 5. [P?] Bool false\nbool false body", rendered)
+
+    def test_empty_body_omits_detail_entry_while_preserving_sorted_index(self):
+        findings = [
+            {
+                "priority": 0,
+                "title": "No body finding",
+                "body": "   \n  ",
+                "confidence_score": 0.9,
+                "code_location": None,
+            },
+            {
+                "priority": 1,
+                "title": "Has body finding",
+                "body": "  Actual explanation.  ",
+                "confidence_score": 0.8,
+                "code_location": None,
+            },
+        ]
+
+        rendered = render_review(self._make_parsed(findings))
+
+        self.assertNotIn("### 1.", rendered)
+        self.assertIn("### 2. [P1] Has body finding\nActual explanation.", rendered)
+
 
 class TolerantParseDefenseTest(unittest.TestCase):
     """Recommendation to M4, items 4-5: markdown fences / prose wrapping,
@@ -176,6 +323,10 @@ class FormatPriorityTest(unittest.TestCase):
 
     def test_missing_priority_renders_as_p_unknown(self):
         self.assertEqual(format_priority(None), "P?")
+
+    def test_bool_priority_renders_as_p_unknown(self):
+        self.assertEqual(format_priority(False), "P?")
+        self.assertEqual(format_priority(True), "P?")
 
 
 if __name__ == "__main__":
