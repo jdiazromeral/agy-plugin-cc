@@ -9,6 +9,8 @@ If the previous Claude turn was only a status update, a summary, a setup/login c
 Challenge whether that specific work and its design choices should ship.
 
 {{CLAUDE_RESPONSE_BLOCK}}
+
+{{DIFF_BLOCK}}
 </task>
 
 <compact_output_contract>
@@ -26,8 +28,9 @@ Use BLOCK only if the previous turn made code changes and you found something th
 </default_follow_through_policy>
 
 <grounding_rules>
-Ground every blocking claim in the repository context or tool outputs you inspected during this run.
-Do not treat the previous Claude response as proof that code changes happened; verify that from the repository state before you block.
+This is a read-only check; do not edit files. The working-tree diff is provided directly above.
+Ground every blocking claim in the provided diff, repository context, or outputs you inspected during this run.
+Do not treat the previous Claude response as proof that code changes happened; verify that from the provided diff before you block.
 Do not block based on older edits from earlier turns when the immediately previous turn did not itself make direct edits.
 </grounding_rules>
 
