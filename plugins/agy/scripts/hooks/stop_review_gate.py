@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Stop hook: optional stop-time review gate for agy companion.
 
-Runs a fast, hermetic agy check on Claude Code's turn modifications before
-Claude Code stops or yields control.
+Runs a fast, hermetic, read-only agy check on Claude Code's turn
+modifications before Claude Code stops or yields control.
 
 Safety invariants (non-negotiable):
-1. Strictly opt-in: default disabled; if disabled, exits 0 with ALLOW in <2ms.
-2. Continuation check: if input indicates continuation_active, exits 0 immediately.
+1. Continuation check first: if input indicates stop_hook_active or
+   continuation_active, exits 0 immediately before any git or disk I/O.
+2. Strictly opt-in: default disabled; if disabled, exits 0 with ALLOW in <2ms
+   using pure-Python repo root detection with zero subprocesses.
 3. Circuit breaker: max 1 block per session turn sequence to avoid infinite loops.
 4. Dirty check: exits 0 immediately if working tree has no uncommitted changes.
-5. Fast parameterization: uses --model gemini-3.8-flash-high --effort low --print-timeout 15s with 20s subprocess timeout.
+5. Fast sandboxed parameterization: uses --effort low --print-timeout 15s
+   --sandbox --disable-slash-commands (plus optional --model when configured),
+   splicing the working-tree diff directly into the prompt.
 6. Fail-open: on timeout, crash, or unexpected output, emits ALLOW with a warning to stderr.
 """
 import json
@@ -23,9 +27,9 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from companion import state  # noqa: E402
-from companion.git import ensure_git_repository, GitTargetError  # noqa: E402
 
 _PROMPT_TEMPLATE_PATH = _SCRIPTS_DIR.parent / "prompts" / "stop-review-gate.md"
+_MAX_DIFF_BYTES = 32768
 
 
 def _emit_decision(decision, reason=None):
@@ -38,6 +42,22 @@ def _emit_decision(decision, reason=None):
         payload["reason"] = reason
     sys.stdout.write(json.dumps(payload) + "\n")
     sys.stdout.flush()
+
+
+def _find_git_root(cwd):
+    """Walk resolved `cwd` and its parents looking for a `.git` file or dir."""
+    if not cwd:
+        return None
+    try:
+        path = Path(cwd).resolve()
+    except OSError:
+        return None
+    if not path.is_dir():
+        return None
+    for candidate in (path, *path.parents):
+        if (candidate / ".git").exists():
+            return str(candidate)
+    return None
 
 
 def _is_git_dirty(repo_root):
@@ -54,6 +74,39 @@ def _is_git_dirty(repo_root):
         return bool(proc.stdout.strip())
     except Exception:
         return False
+
+
+def _run_git_diff(repo_root, args):
+    return subprocess.run(
+        ["git", *args],
+        cwd=str(repo_root),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+        errors="replace",
+        timeout=5,
+    )
+
+
+def _collect_working_tree_diff(repo_root):
+    """Collect working-tree diff (`git diff HEAD`, falling back to `git diff`
+    on an unborn branch), capped at 32768 bytes with a clear truncation marker."""
+    try:
+        proc = _run_git_diff(repo_root, ["diff", "HEAD"])
+        if proc.returncode != 0:
+            proc = _run_git_diff(repo_root, ["diff"])
+        if proc.returncode != 0:
+            return ""
+        diff_text = proc.stdout or ""
+    except Exception:
+        return ""
+
+    raw_bytes = diff_text.encode("utf-8", errors="replace")
+    if len(raw_bytes) <= _MAX_DIFF_BYTES:
+        return diff_text
+    truncated = raw_bytes[:_MAX_DIFF_BYTES].decode("utf-8", errors="ignore")
+    return truncated + "\n... [diff truncated at {} bytes]".format(_MAX_DIFF_BYTES)
 
 
 def _check_circuit_breaker(session_id, repo_root):
@@ -86,30 +139,46 @@ def _trip_circuit_breaker(session_id, repo_root):
 def _load_prompt_template():
     if _PROMPT_TEMPLATE_PATH.is_file():
         return _PROMPT_TEMPLATE_PATH.read_text(encoding="utf-8")
-    return "<task>\nRun a stop-gate review of the previous Claude turn.\n{{CLAUDE_RESPONSE_BLOCK}}\n</task>"
+    return (
+        "<task>\n"
+        "Run a stop-gate review of the previous Claude turn.\n"
+        "{{CLAUDE_RESPONSE_BLOCK}}\n"
+        "{{DIFF_BLOCK}}\n"
+        "</task>"
+    )
 
 
-def run_stop_review(repo_root, input_payload):
+def run_stop_review(repo_root, input_payload, config=None):
     last_assistant_msg = str(input_payload.get("last_assistant_message") or "").strip()
     claude_block = (
         "Previous Claude response:\n{}".format(last_assistant_msg)
         if last_assistant_msg
         else ""
     )
+    diff_text = _collect_working_tree_diff(repo_root).strip()
+    diff_block = (
+        "Working tree diff:\n```diff\n{}\n```".format(diff_text)
+        if diff_text
+        else "Working tree diff:\n(no tracked diff)"
+    )
     template = _load_prompt_template()
-    prompt = template.replace("{{CLAUDE_RESPONSE_BLOCK}}", claude_block)
+    prompt = (
+        template.replace("{{CLAUDE_RESPONSE_BLOCK}}", claude_block)
+        .replace("{{DIFF_BLOCK}}", diff_block)
+    )
 
     cmd = [
         "agy",
         "-p",
-        "--model", "gemini-3.8-flash-high",
         "--effort", "low",
         "--print-timeout", "15s",
-        "--dangerously-skip-permissions",
         "--sandbox",
         "--disable-slash-commands",
-        prompt,
     ]
+    model = config.get("stop_review_gate_model") if isinstance(config, dict) else None
+    if isinstance(model, str) and model.strip():
+        cmd.extend(["--model", model.strip()])
+    cmd.append(prompt)
 
     try:
         proc = subprocess.run(
@@ -153,21 +222,20 @@ def main():
     except Exception:
         payload = {}
 
-    cwd = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-    try:
-        repo_root = ensure_git_repository(cwd)
-    except (GitTargetError, Exception):
+    # 1. Continuation check FIRST (before any git or disk I/O)
+    if payload.get("stop_hook_active") or payload.get("continuation_active"):
         _emit_decision("allow")
         return 0
 
-    # 1. Opt-in check (default: disabled)
+    cwd = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    repo_root = _find_git_root(cwd)
+    if not repo_root:
+        _emit_decision("allow")
+        return 0
+
+    # 2. Opt-in check (default: disabled; zero subprocesses)
     config = state.get_config(repo_root)
     if not config.get("stop_review_gate", False):
-        _emit_decision("allow")
-        return 0
-
-    # 2. Continuation active check
-    if payload.get("continuation_active"):
         _emit_decision("allow")
         return 0
 
@@ -185,7 +253,7 @@ def main():
         return 0
 
     # 5. Run review check
-    allow, block_reason = run_stop_review(repo_root, payload)
+    allow, block_reason = run_stop_review(repo_root, payload, config=config)
     if not allow:
         _trip_circuit_breaker(session_id, repo_root)
         _emit_decision("block", block_reason)

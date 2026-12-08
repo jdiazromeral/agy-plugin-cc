@@ -102,13 +102,46 @@ class StopReviewGateHookLogicTest(unittest.TestCase):
         payload = {"cwd": repo_dir, "session_id": "sess-123"}
         with mock.patch("sys.stdin", io.StringIO(json.dumps(payload))):
             with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                with mock.patch.object(stop_review_gate, "run_stop_review") as mock_rev:
-                    with mock.patch.object(stop_review_gate, "_is_git_dirty") as mock_dirty:
-                        stop_review_gate.main()
-                        self.assertEqual(mock_rev.call_count, 0)
-                        self.assertEqual(mock_dirty.call_count, 0)
+                with mock.patch("subprocess.run") as mock_subproc:
+                    with mock.patch.object(stop_review_gate, "run_stop_review") as mock_rev:
+                        with mock.patch.object(stop_review_gate, "_is_git_dirty") as mock_dirty:
+                            stop_review_gate.main()
+                            self.assertEqual(mock_subproc.call_count, 0)
+                            self.assertEqual(mock_rev.call_count, 0)
+                            self.assertEqual(mock_dirty.call_count, 0)
         res = json.loads(out.getvalue())
         self.assertEqual(res["decision"], "approve")
+
+    def test_find_git_root_walks_parents_and_supports_git_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Non-git directory returns None without subprocess
+            non_git = root / "plain"
+            non_git.mkdir()
+            with mock.patch("subprocess.run") as mock_subproc:
+                self.assertIsNone(stop_review_gate._find_git_root(str(non_git)))
+                self.assertEqual(mock_subproc.call_count, 0)
+
+            # Standard .git directory found from nested subdirectory
+            repo = root / "repo"
+            (repo / ".git").mkdir(parents=True)
+            nested = repo / "a" / "b"
+            nested.mkdir(parents=True)
+            with mock.patch("subprocess.run") as mock_subproc:
+                found = stop_review_gate._find_git_root(str(nested))
+                self.assertEqual(found, str(repo.resolve()))
+                self.assertEqual(mock_subproc.call_count, 0)
+
+            # Worktree-style .git file also detected
+            wt = root / "worktree"
+            wt.mkdir()
+            (wt / ".git").write_text("gitdir: /some/path\n", encoding="utf-8")
+            wt_sub = wt / "sub"
+            wt_sub.mkdir()
+            with mock.patch("subprocess.run") as mock_subproc:
+                found_wt = stop_review_gate._find_git_root(str(wt_sub))
+                self.assertEqual(found_wt, str(wt.resolve()))
+                self.assertEqual(mock_subproc.call_count, 0)
 
     def test_gate_enabled_but_git_clean_allows_without_review(self):
         repo_dir = self._init_repo()
@@ -136,6 +169,36 @@ class StopReviewGateHookLogicTest(unittest.TestCase):
                     self.assertEqual(mock_rev.call_count, 0)
         res = json.loads(out.getvalue())
         self.assertEqual(res["decision"], "approve")
+
+    def test_stop_hook_active_allows_immediately(self):
+        repo_dir = self._init_repo()
+        state.set_config(repo_dir, "stop_review_gate", True)
+        (Path(repo_dir) / "dirty.txt").write_text("dirty", encoding="utf-8")
+
+        payload = {"cwd": repo_dir, "session_id": "sess-123", "stop_hook_active": True}
+        with mock.patch("sys.stdin", io.StringIO(json.dumps(payload))):
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                with mock.patch.object(stop_review_gate, "run_stop_review") as mock_rev:
+                    stop_review_gate.main()
+                    self.assertEqual(mock_rev.call_count, 0)
+        res = json.loads(out.getvalue())
+        self.assertEqual(res["decision"], "approve")
+
+    def test_continuation_flags_short_circuit_before_git_or_disk_io(self):
+        for flag in ("stop_hook_active", "continuation_active"):
+            payload = {"cwd": "/nonexistent/path", "session_id": "sess-123", flag: True}
+            with mock.patch("sys.stdin", io.StringIO(json.dumps(payload))):
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                    with mock.patch("subprocess.run") as mock_subproc:
+                        with mock.patch.object(stop_review_gate, "_find_git_root") as mock_find:
+                            with mock.patch.object(state, "get_config") as mock_cfg:
+                                ret = stop_review_gate.main()
+                                self.assertEqual(ret, 0)
+                                self.assertEqual(mock_subproc.call_count, 0)
+                                self.assertEqual(mock_find.call_count, 0)
+                                self.assertEqual(mock_cfg.call_count, 0)
+            res = json.loads(out.getvalue())
+            self.assertEqual(res["decision"], "approve")
 
     def test_dirty_repo_blocks_when_agy_reports_block(self):
         repo_dir = self._init_repo()
@@ -206,6 +269,99 @@ class StopReviewGateHookLogicTest(unittest.TestCase):
         with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired(cmd=["agy"], timeout=20)):
             allow, reason = stop_review_gate.run_stop_review(repo_dir, {})
             self.assertTrue(allow)
+
+    def test_run_stop_review_command_flags_and_optional_model(self):
+        repo_dir = self._init_repo()
+        real_run = subprocess.run
+
+        def _run_side_effect(cmd, *args, **kwargs):
+            if cmd[0] == "agy":
+                return mock.Mock(returncode=0, stdout="ALLOW: looks good\n", stderr="")
+            return real_run(cmd, *args, **kwargs)
+
+        # Default (config=None), empty config, and blank model: no --model
+        for cfg in (None, {}, {"stop_review_gate_model": ""}, {"stop_review_gate_model": "   "}):
+            with mock.patch("subprocess.run", side_effect=_run_side_effect) as mock_run:
+                if cfg is None:
+                    allow, _ = stop_review_gate.run_stop_review(repo_dir, {})
+                else:
+                    allow, _ = stop_review_gate.run_stop_review(repo_dir, {}, config=cfg)
+                self.assertTrue(allow)
+
+            agy_calls = [c[0][0] for c in mock_run.call_args_list if c[0][0][0] == "agy"]
+            self.assertEqual(len(agy_calls), 1)
+            cmd = agy_calls[0]
+            self.assertNotIn("--dangerously-skip-permissions", cmd)
+            self.assertNotIn("gemini-3.8-flash-high", cmd)
+            self.assertNotIn("--model", cmd)
+            self.assertIn("--sandbox", cmd)
+            self.assertIn("--disable-slash-commands", cmd)
+            self.assertEqual(cmd[cmd.index("--effort") + 1], "low")
+            self.assertEqual(cmd[cmd.index("--print-timeout") + 1], "15s")
+
+        # Configured model: --model <name> appended
+        with mock.patch("subprocess.run", side_effect=_run_side_effect) as mock_run:
+            allow, _ = stop_review_gate.run_stop_review(
+                repo_dir, {}, config={"stop_review_gate_model": "gemini-2.5-flash"}
+            )
+            self.assertTrue(allow)
+        agy_calls = [c[0][0] for c in mock_run.call_args_list if c[0][0][0] == "agy"]
+        self.assertEqual(len(agy_calls), 1)
+        cmd = agy_calls[0]
+        self.assertIn("--model", cmd)
+        self.assertEqual(cmd[cmd.index("--model") + 1], "gemini-2.5-flash")
+        self.assertNotIn("--dangerously-skip-permissions", cmd)
+        self.assertNotIn("gemini-3.8-flash-high", cmd)
+
+    def test_run_stop_review_splices_git_diff_and_caps_at_32768_bytes(self):
+        repo_dir = self._init_repo()
+        real_run = subprocess.run
+        target_file = Path(repo_dir) / "app.py"
+        target_file.write_text("print('v1')\n", encoding="utf-8")
+
+        def _capture_prompt_run(cmd, *args, **kwargs):
+            if cmd[0] == "agy":
+                return mock.Mock(returncode=0, stdout="ALLOW: ok\n", stderr="")
+            return real_run(cmd, *args, **kwargs)
+
+        # Unborn branch fallback (`git diff` when `HEAD` doesn't exist yet)
+        subprocess.run(["git", "add", "app.py"], cwd=repo_dir, check=True, stdout=subprocess.DEVNULL)
+        target_file.write_text("print('unborn-edit')\n", encoding="utf-8")
+        with mock.patch("subprocess.run", side_effect=_capture_prompt_run) as mock_run:
+            stop_review_gate.run_stop_review(repo_dir, {})
+        agy_cmd = [c[0][0] for c in mock_run.call_args_list if c[0][0][0] == "agy"][0]
+        prompt = agy_cmd[-1]
+        self.assertNotIn("{{DIFF_BLOCK}}", prompt)
+        self.assertIn("unborn-edit", prompt)
+
+        # Committed baseline + normal tracked diff against HEAD
+        subprocess.run(["git", "add", "app.py"], cwd=repo_dir, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=repo_dir, check=True, stdout=subprocess.DEVNULL)
+        target_file.write_text("print('v2-change')\n", encoding="utf-8")
+        with mock.patch("subprocess.run", side_effect=_capture_prompt_run) as mock_run:
+            stop_review_gate.run_stop_review(repo_dir, {})
+        agy_cmd = [c[0][0] for c in mock_run.call_args_list if c[0][0][0] == "agy"][0]
+        prompt = agy_cmd[-1]
+        self.assertNotIn("{{DIFF_BLOCK}}", prompt)
+        self.assertIn("v2-change", prompt)
+
+        # Oversized diff (> 32768 bytes) is truncated with a clear marker
+        large_content = ("x" * 100 + "\n") * 450  # ~45KB diff
+        target_file.write_text(large_content, encoding="utf-8")
+        with mock.patch("subprocess.run", side_effect=_capture_prompt_run) as mock_run:
+            stop_review_gate.run_stop_review(repo_dir, {})
+        agy_cmd = [c[0][0] for c in mock_run.call_args_list if c[0][0][0] == "agy"][0]
+        prompt = agy_cmd[-1]
+        self.assertIn("truncated", prompt.lower())
+        self.assertLess(len(prompt.encode("utf-8")), 40000)
+
+    def test_prompt_template_includes_diff_block_and_read_only_instruction(self):
+        prompt_path = REPO_ROOT / "plugins" / "agy" / "prompts" / "stop-review-gate.md"
+        text = prompt_path.read_text(encoding="utf-8")
+        self.assertIn("{{DIFF_BLOCK}}", text)
+        self.assertIn("{{CLAUDE_RESPONSE_BLOCK}}", text)
+        self.assertIn("read-only", text.lower())
+        self.assertIn("do not edit", text.lower())
 
 
 if __name__ == "__main__":
