@@ -2,6 +2,8 @@
 import json
 import os
 import pathlib
+import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -39,6 +41,80 @@ class SessionStartHookTest(unittest.TestCase):
                     os.environ.pop("CLAUDE_ENV_FILE", None)
                 else:
                     os.environ["CLAUDE_ENV_FILE"] = orig_env
+
+
+class SharedStateDirTest(unittest.TestCase):
+    """Claude Code exports $CLAUDE_PLUGIN_DATA to hook processes and NOT to
+    the Bash commands that run the companion. Each test keeps that split:
+    the variable is present for a hook, absent for a companion call."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name).resolve()
+        # A space and a quote-sensitive character: the path is sourced by a shell.
+        self.plugin_data = self.root / "plugin $data dir"
+        self.env_file = self.root / "claude.env"
+        self.repo = self.root / "repo"
+        self.bin = self.root / "bin"
+        for directory in (self.plugin_data, self.repo, self.bin, self.root / "tmp"):
+            directory.mkdir()
+        self.base_env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(self.root),
+            "TMPDIR": str(self.root / "tmp"),
+        }
+        subprocess.run(["git", "init", "-q", str(self.repo)], env=self.base_env, check=True)
+
+    def _hook(self, script, payload, **env):
+        return subprocess.run(
+            [sys.executable, str(HOOKS_DIR / script)],
+            input=json.dumps(payload), env=dict(self.base_env, **env),
+            capture_output=True, text=True, check=True,
+        ).stdout
+
+    def _start_session(self, **env):
+        env.setdefault("CLAUDE_PLUGIN_DATA", str(self.plugin_data))
+        self._hook("session_start.py", {"session_id": "s1"},
+                   CLAUDE_ENV_FILE=str(self.env_file), **env)
+
+    def _bash(self, command, **env):
+        """Run `command` as the Bash tool does: env file sourced first."""
+        return subprocess.run(
+            ["/bin/sh", "-c", '. "$1"; ' + command, "sh", str(self.env_file)],
+            cwd=str(self.repo), env=dict(self.base_env, **env),
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True,
+        ).stdout
+
+    def test_exported_data_dir_survives_shell_sourcing(self):
+        self._start_session()
+        self.assertEqual(
+            self._bash('printf %s "$AGY_COMPANION_DATA"'), str(self.plugin_data)
+        )
+
+    def test_already_set_data_dir_is_not_overridden(self):
+        self._start_session(AGY_COMPANION_DATA="/pinned")
+        self.assertEqual(
+            self._bash('printf %s "$AGY_COMPANION_DATA"', AGY_COMPANION_DATA="/pinned"),
+            "/pinned",
+        )
+
+    def test_gate_enabled_by_setup_is_seen_by_the_stop_hook(self):
+        self._start_session()
+        companion = HOOKS_DIR.parent / "agy_companion.py"
+        self._bash("{} {} setup --enable-review-gate --json".format(
+            shlex.quote(sys.executable), shlex.quote(str(companion))))
+
+        (self.repo / "a.txt").write_text("x", encoding="utf-8")
+        fake_agy = self.bin / "agy"
+        fake_agy.write_text("#!/bin/sh\necho 'BLOCK: reached agy'\n", encoding="utf-8")
+        fake_agy.chmod(0o755)
+        out = self._hook(
+            "stop_review_gate.py", {"session_id": "s1", "cwd": str(self.repo)},
+            CLAUDE_PLUGIN_DATA=str(self.plugin_data),
+            PATH="{}:{}".format(self.bin, self.base_env["PATH"]),
+        )
+        self.assertEqual(json.loads(out)["decision"], "block")
 
 
 class HooksRegistrationTest(unittest.TestCase):

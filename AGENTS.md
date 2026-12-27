@@ -458,6 +458,15 @@ Verified empirically against `agy` 1.1.6 on 2026-07-24. Full evidence lives in
     `stop_hook_active` and `continuation_active`, and exits 0 with a
     zero-subprocess fast path when disabled); the no-op `SessionEnd` hook was
     removed.
+- **`CLAUDE_PLUGIN_DATA` reaches hooks, never the companion.** Claude Code
+  exports it to hook processes but not to commands run through the Bash tool
+  (its plugins reference says so; confirmed on 2.1.358, 2026-12-27, where it
+  was empty in a Bash call). The companion therefore wrote state to the temp
+  fallback while the Stop hook read the real data directory, so
+  `/agy:setup --enable-review-gate` reported enabled and the gate never ran.
+  The SessionStart hook now exports `AGY_COMPANION_DATA`, which
+  `companion.state` prefers. A capture tool isolates itself by setting
+  `AGY_COMPANION_DATA`; setting `CLAUDE_PLUGIN_DATA` no longer does it.
 
 ## Never
 
@@ -566,7 +575,7 @@ Verified empirically against `agy` 1.1.6 on 2026-07-24. Full evidence lives in
   extending the same table in parallel merge as a trivial union conflict only
   if both append — reordering turns it into a real conflict.
 - Return `agy` output verbatim to the user. Do not paraphrase or summarize it.
-- Durable state lives on disk under `$CLAUDE_PLUGIN_DATA`, never in session
+- Durable state lives on disk under `$AGY_COMPANION_DATA`, never in session
   memory — a later turn must be able to read a job started in an earlier one.
 - **Duplicate small test helpers per file; never import across `tests.*`.**
   Each test module carries its own `_init_repo`/`_git`/`_repo_env` rather

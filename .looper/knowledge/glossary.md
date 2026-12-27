@@ -24,8 +24,8 @@ Where a term has a tempting synonym, the wrong word is named explicitly.
   `agy` as its entire input: goal, plan, constraints, what is already verified, and one
   question. Capped at `advise.MAX_BRIEF_BYTES`. Not "prompt" (the prompt wraps the brief),
   not "context" (agy gets no conversation or repository context, only the brief).
-- **state dir** — the per-repository directory under `$CLAUDE_PLUGIN_DATA`
-  holding `state.json` and `jobs/`. Keyed by a slug plus a hash of the
+- **state dir** — the per-repository directory under the plugin's data directory
+  (`$AGY_COMPANION_DATA`, else `$CLAUDE_PLUGIN_DATA`) holding `state.json` and `jobs/`. Keyed by a slug plus a hash of the
   canonicalized repo root.
 - **review target** — the resolved thing being reviewed: working tree, staged
   changes, or a branch diff against a base ref. Resolving it is **target

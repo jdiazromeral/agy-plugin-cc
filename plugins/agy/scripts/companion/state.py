@@ -1,11 +1,11 @@
-"""companion.state — the per-repository **state dir** under
-$CLAUDE_PLUGIN_DATA, tracking agy **job** records.
+"""companion.state — the per-repository **state dir** under the plugin's data
+directory, tracking agy **job** records.
 
 Ported (logic only, not copied JS) from upstream's `scripts/lib/state.mjs`:
 the **state dir** is keyed by a filesystem-safe slug of the repo directory
 name plus a 16-hex-char sha256 of the canonicalized repo root, rooted under
-`$CLAUDE_PLUGIN_DATA/state` (or a deterministic temp-dir fallback when that
-env var is unset). It holds `state.json` (the job list) and a `jobs/`
+`<data dir>/state`, where the data dir is `$AGY_COMPANION_DATA`, else
+`$CLAUDE_PLUGIN_DATA`, else a deterministic temp-dir fallback. It holds `state.json` (the job list) and a `jobs/`
 directory (each job's persistent `--log-file` lives there — see
 `resolve_job_log_file`). **Job**s are capped at 50, pruned oldest-by
 `updated_at` first, same as upstream.
@@ -24,6 +24,11 @@ from pathlib import Path
 
 STATE_VERSION = 1
 PLUGIN_DATA_ENV = "CLAUDE_PLUGIN_DATA"
+# Claude Code exports $CLAUDE_PLUGIN_DATA to hook processes only, never to the
+# Bash commands that run the companion. The SessionStart hook re-exports it
+# under this name so both sides resolve the same state dir. It wins over the
+# generic name, which another plugin's hook may have exported into Bash.
+COMPANION_DATA_ENV = "AGY_COMPANION_DATA"
 # Mirrors upstream's session-scoping env var
 # (CODEX_COMPANION_SESSION_ID) with a product-prefixed name of our own.
 # Claude Code sets this in the shell it runs plugin commands from so a
@@ -35,11 +40,9 @@ SESSION_ID_ENV = "AGY_COMPANION_SESSION_ID"
 # Mirrors upstream's `path.join(os.tmpdir(), "codex-companion")` —
 # same shape, agy-companion name — a deterministic root so two calls in the
 # same process (or two separate companion invocations) agree on the state
-# dir even when $CLAUDE_PLUGIN_DATA is not set (e.g. a bare `python3
-# agy_companion.py` outside the plugin harness). Ceiling: os.tmpdir() itself
-# can differ across machines/users; that is upstream's ceiling too, and
-# $CLAUDE_PLUGIN_DATA is always set when Claude Code actually runs the
-# plugin, so this path is a dev/test fallback, not the production path.
+# dir when neither data variable is set: a bare `python3 agy_companion.py`
+# outside Claude Code, or a session whose SessionStart hook did not run.
+# Not durable — the OS may purge it.
 _FALLBACK_STATE_ROOT = Path(tempfile.gettempdir()) / "agy-companion"
 STATE_FILE_NAME = "state.json"
 JOBS_DIR_NAME = "jobs"
@@ -54,7 +57,7 @@ def now_iso():
 
 def resolve_state_dir(repo_root):
     """The state dir for `repo_root`: `<state root>/<slug>-<hash>`, where
-    `<state root>` is `$CLAUDE_PLUGIN_DATA/state` (or the temp-dir fallback),
+    `<state root>` is the data dir's `state/` (see the module docstring),
     `<slug>` is the repo directory's basename sanitized to
     `[A-Za-z0-9._-]`, and `<hash>` is sha256(realpath(repo_root))[:16]."""
     repo_root_path = Path(repo_root)
@@ -67,7 +70,7 @@ def resolve_state_dir(repo_root):
     slug = _SLUG_UNSAFE_RE.sub("-", slug_source).strip("-") or "repo"
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
-    plugin_data_dir = os.environ.get(PLUGIN_DATA_ENV)
+    plugin_data_dir = os.environ.get(COMPANION_DATA_ENV) or os.environ.get(PLUGIN_DATA_ENV)
     state_root = Path(plugin_data_dir) / "state" if plugin_data_dir else _FALLBACK_STATE_ROOT
     return state_root / "{}-{}".format(slug, digest)
 
