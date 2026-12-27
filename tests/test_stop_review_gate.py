@@ -355,6 +355,54 @@ class StopReviewGateHookLogicTest(unittest.TestCase):
         self.assertIn("truncated", prompt.lower())
         self.assertLess(len(prompt.encode("utf-8")), 40000)
 
+    def _review_prompt(self, repo_dir):
+        real_run = subprocess.run
+
+        def _run(cmd, *args, **kwargs):
+            if cmd[0] == "agy":
+                return mock.Mock(returncode=0, stdout="ALLOW: ok\n", stderr="")
+            return real_run(cmd, *args, **kwargs)
+
+        with mock.patch("subprocess.run", side_effect=_run) as mock_run:
+            stop_review_gate.run_stop_review(repo_dir, {})
+        return [c[0][0] for c in mock_run.call_args_list if c[0][0][0] == "agy"][0][-1]
+
+    def test_untracked_files_are_part_of_the_reviewed_diff(self):
+        repo_dir = self._init_repo()
+        root = Path(repo_dir)
+        (root / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+        (root / "ignored.py").write_text("ignored-content\n", encoding="utf-8")
+        (root / "brand new ñ.py").write_text("print('untracked-content')\n", encoding="utf-8")
+        (root / "blob.bin").write_bytes(b"\x00binary-content")
+        prompt = self._review_prompt(repo_dir)
+        self.assertIn("+++ b/brand new ñ.py", prompt)
+        self.assertIn("+print('untracked-content')", prompt)
+        self.assertNotIn("ignored-content", prompt)
+        self.assertIn("blob.bin", prompt)
+        self.assertNotIn("binary-content", prompt)
+
+    def test_untracked_secrets_and_symlinks_are_named_but_never_sent(self):
+        repo_dir = self._init_repo()
+        root = Path(repo_dir)
+        outside = Path(self._tmp.name) / "outside.txt"
+        outside.write_text("outside-content\n", encoding="utf-8")
+        (root / "link.txt").symlink_to(outside)
+        (root / "sub").mkdir()
+        for name in (".env", ".env.local", "server.pem", "sub/id_rsa"):
+            (root / name).write_text("secret-content\n", encoding="utf-8")
+        prompt = self._review_prompt(repo_dir)
+        self.assertNotIn("secret-content", prompt)
+        self.assertNotIn("outside-content", prompt)
+        for name in (".env.local", "server.pem", "sub/id_rsa", "link.txt"):
+            self.assertIn(name, prompt)
+
+    def test_large_untracked_file_is_capped(self):
+        repo_dir = self._init_repo()
+        (Path(repo_dir) / "big.txt").write_text("x\n" * 200000, encoding="utf-8")
+        prompt = self._review_prompt(repo_dir)
+        self.assertIn("diff truncated", prompt)
+        self.assertLess(len(prompt.encode("utf-8")), 40000)
+
     def test_prompt_template_includes_diff_block_and_read_only_instruction(self):
         prompt_path = REPO_ROOT / "plugins" / "agy" / "prompts" / "stop-review-gate.md"
         text = prompt_path.read_text(encoding="utf-8")
