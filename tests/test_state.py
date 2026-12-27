@@ -7,10 +7,12 @@ os.environ edit so no test ever touches the real developer machine's
 plugin data directory.
 """
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "plugins" / "agy" / "scripts"))
@@ -41,6 +43,29 @@ class ScopedEnvTestCase(unittest.TestCase):
 
     def unset_plugin_data(self):
         os.environ.pop(state.PLUGIN_DATA_ENV, None)
+
+
+class CompanionDataEnvTest(ScopedEnvTestCase):
+    def test_companion_data_wins_over_plugin_data(self):
+        """Another plugin's hook can export the generic $CLAUDE_PLUGIN_DATA
+        into Bash; our own product-prefixed name must beat it."""
+        self.set_plugin_data()
+        with mock.patch.dict(os.environ, {"AGY_COMPANION_DATA": "/agy-data"}):
+            state_dir = state.resolve_state_dir("/some/repo")
+        self.assertEqual(state_dir.parent, Path("/agy-data/state"))
+
+
+class SuiteIsHermeticTest(unittest.TestCase):
+    def test_a_live_claude_session_does_not_leak_into_the_suite(self):
+        """`make check` run inside Claude Code inherits both exported
+        variables; the suite must not read that session or its state."""
+        code = "import os, tests; print([k for k in os.environ if k.startswith('AGY_COMPANION_')])"
+        env = dict(os.environ, AGY_COMPANION_SESSION_ID="live", AGY_COMPANION_DATA="/live")
+        out = subprocess.run(
+            [sys.executable, "-c", code], cwd=str(REPO_ROOT), env=env,
+            capture_output=True, text=True, check=True,
+        ).stdout
+        self.assertEqual(out.strip(), "[]")
 
 
 class StateDirKeyingTest(ScopedEnvTestCase):
