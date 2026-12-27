@@ -4,7 +4,7 @@ Use the **Antigravity CLI (`agy`)** from inside Claude Code — for code review,
 to delegate tasks and track them in the background.
 
 > **Status: pre-alpha (v0.7.0).** All eight commands below (including `/agy:advise`)
-> are implemented and covered by an offline test suite (568 tests against a fake
+> are implemented and covered by an offline test suite (570 tests against a fake
 > `agy` on `PATH`, never the real binary — `make check` prints the authoritative count).
 >
 > **All eight commands have been run end to end against a real, authenticated
@@ -98,7 +98,7 @@ repo the job was launched against. As with `--add-dir`, this bounds `agy`'s
 *writes*; it does not bound its reads, since `agy` walks up to parent
 `AGENTS.md`/`CONTEXT.md` regardless of cwd.
 
-Includes the optional read-only Stop-Time Review Gate hook (toggled via `/agy:setup --enable-review-gate|--disable-review-gate`). When enabled, it sends the working-tree diff to `agy`, including new untracked files; files with secret-looking names (`.env*`, `*.pem`, `*.key`, `id_rsa*`…) are only named when untracked, never sent. Not planned: `/transfer` — Codex
+Includes the optional read-only Stop-Time Review Gate hook (toggled via `/agy:setup --enable-review-gate|--disable-review-gate`). When enabled, it sends the working-tree diff to `agy`, including new untracked files; untracked files whose path looks secret (`.env*`, keys, `*credential*`, `.aws/`…) are named but not sent. That is a name filter, not a content scan: keep real secrets in `.gitignore`. Not planned: `/transfer` — Codex
 does it with a protocol-level `externalAgentConfig/import` that `agy` has no
 equivalent for.
 

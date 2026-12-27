@@ -17,6 +17,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/agy_companion.py" adversarial-review [fla
 AGY_FOCUS
 ```
 
+If the text itself contains a line `AGY_FOCUS`, pick another delimiter: that line would
+end the heredoc and the shell would run the rest.
+
 With no focus text, drop the `-` and the heredoc.
 
 Run it with the Bash tool's `timeout: 600000`: the companion waits up to 300s

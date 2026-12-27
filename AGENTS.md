@@ -427,6 +427,10 @@ Verified empirically against `agy` 1.1.6 on 2026-07-24. Full evidence lives in
   so it never reviewed anything. The fake `agy` does not enforce this. Found by
   running the hook against the real binary (2026-12-27); keep `-p` and its text
   adjacent.
+- **Stop fires while a background Bash task is still running** (measured on
+  2.1.358, 2026-12-27); its payload lists the task in `background_tasks`. The
+  gate skips while an `/agy:delegate` runs, or it would review a half-made
+  change. A detached `--background` job is not listed there.
 - **Free text reaches the companion on stdin.** `delegate -` and
   `adversarial-review -` read it from a quoted heredoc, so the shell never
   interprets it. Positional text still works for scripted callers.

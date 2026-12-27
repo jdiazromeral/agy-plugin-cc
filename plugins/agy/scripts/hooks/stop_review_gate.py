@@ -20,6 +20,7 @@ Safety invariants (non-negotiable):
 import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -33,8 +34,15 @@ from companion import state  # noqa: E402
 _PROMPT_TEMPLATE_PATH = _SCRIPTS_DIR.parent / "prompts" / "stop-review-gate.md"
 _MAX_DIFF_BYTES = 32768
 # Untracked files nobody has decided to share yet: named in the prompt, but
-# their content never leaves the machine.
-_SECRET_NAMES = (".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*")
+# their content never leaves the machine. Matched against every path component.
+_SECRET_NAMES = (
+    ".env*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore",
+    "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".ssh", ".aws", ".gnupg",
+    ".npmrc", ".netrc", ".pypirc", ".pgpass", ".git-credentials", "*.tfvars", "*.tfstate*",
+    "*secret*", "*credential*", "*password*",
+)
+# Our own companion's delegate command, as run by /agy:delegate.
+_DELEGATE_RE = re.compile(r"agy_companion\.py[\"']?\s+delegate\b")
 
 
 def _emit_decision(decision, reason=None):
@@ -99,7 +107,10 @@ def _untracked_diff(repo_root, max_bytes):
     diff` never shows them. Stops once `max_bytes` is exceeded; the caller cuts
     the text to size. Secret-looking names, symlinks, and binary files are
     named without their content."""
-    proc = _run_git_diff(repo_root, ["ls-files", "-z", "--others", "--exclude-standard"])
+    try:
+        proc = _run_git_diff(repo_root, ["ls-files", "-z", "--others", "--exclude-standard"])
+    except (OSError, subprocess.SubprocessError):
+        return ""  # keep the tracked diff the caller already has
     if proc.returncode != 0:
         return ""
     parts = []
@@ -109,7 +120,10 @@ def _untracked_diff(repo_root, max_bytes):
             break
         path = Path(repo_root) / name
         body = "(content not shown)"
-        secret = any(fnmatch.fnmatch(path.name.lower(), p) for p in _SECRET_NAMES)
+        secret = any(
+            fnmatch.fnmatch(part, pattern)
+            for part in name.lower().split("/") for pattern in _SECRET_NAMES
+        )
         if path.is_file() and not path.is_symlink() and not secret:
             try:
                 with open(str(path), "rb") as f:
@@ -144,6 +158,15 @@ def _collect_working_tree_diff(repo_root):
         return diff_text
     truncated = raw_bytes[:_MAX_DIFF_BYTES].decode("utf-8", errors="ignore")
     return truncated + "\n... [diff truncated at {} bytes]".format(_MAX_DIFF_BYTES)
+
+
+def _delegate_is_running(payload):
+    """Whether agy is still editing the tree on /agy:delegate's behalf. Claude
+    ends its turn while that background task runs, which fires this hook."""
+    return any(
+        task.get("status") == "running" and _DELEGATE_RE.search(task.get("command") or "")
+        for task in payload.get("background_tasks") or []
+    )
 
 
 def _check_circuit_breaker(session_id, repo_root):
@@ -272,6 +295,11 @@ def main():
     # 2. Opt-in check (default: disabled; zero subprocesses)
     config = state.get_config(repo_root)
     if not config.get("stop_review_gate", False):
+        _emit_decision("allow")
+        return 0
+
+    # The Stop after the delegate finishes reviews its complete change.
+    if _delegate_is_running(payload):
         _emit_decision("allow")
         return 0
 

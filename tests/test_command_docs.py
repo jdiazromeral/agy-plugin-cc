@@ -47,6 +47,7 @@ class CommandDocTest(unittest.TestCase):
         self.assertIn("- <<'AGY_TASK'", _doc("delegate.md"))
         self.assertIn("- <<'AGY_FOCUS'", _doc("adversarial-review.md"))
         for name in ("delegate.md", "adversarial-review.md"):
+            self.assertIn("pick another delimiter", " ".join(_doc(name).split()))
             for line in _doc(name).splitlines():
                 if "agy_companion.py" in line:
                     self.assertNotIn("$ARGUMENTS", line)

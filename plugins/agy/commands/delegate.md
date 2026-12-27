@@ -18,6 +18,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/agy_companion.py" delegate [flags] - <<'A
 AGY_TASK
 ```
 
+If the text itself contains a line `AGY_TASK`, pick another delimiter: that line would
+end the heredoc and the shell would run the rest.
+
 Use the Bash tool's `run_in_background: true`, because agy often outlasts the
 tool's time limit. Tell the user it is running, wait for the completion
 notice, then read the task's output and present it verbatim — do not
