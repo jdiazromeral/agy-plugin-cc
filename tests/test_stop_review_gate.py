@@ -431,14 +431,8 @@ class StopReviewGateHookLogicTest(unittest.TestCase):
         tracked.write_text("v1\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=repo_dir, check=True)
         tracked.write_text("tracked-edit\n", encoding="utf-8")
-        real = stop_review_gate._run_git_diff
-
-        def _slow_listing(root, args):
-            if args[0] == "ls-files":
-                raise subprocess.TimeoutExpired(cmd=["git"], timeout=5)
-            return real(root, args)
-
-        with mock.patch.object(stop_review_gate, "_run_git_diff", side_effect=_slow_listing):
+        error = stop_review_gate.GitTargetError("git ls-files timed out")
+        with mock.patch.object(stop_review_gate, "untracked_diff", side_effect=error):
             self.assertIn("tracked-edit", self._review_prompt(repo_dir))
 
     def test_large_untracked_file_is_capped(self):

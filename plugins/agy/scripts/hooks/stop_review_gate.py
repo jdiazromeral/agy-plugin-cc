@@ -17,7 +17,6 @@ Safety invariants (non-negotiable):
    the prompt.
 6. Fail-open: on timeout, crash, or unexpected output, emits ALLOW with a warning to stderr.
 """
-import fnmatch
 import json
 import os
 import re
@@ -30,17 +29,10 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from companion import state  # noqa: E402
+from companion.git import GitTargetError, untracked_diff  # noqa: E402
 
 _PROMPT_TEMPLATE_PATH = _SCRIPTS_DIR.parent / "prompts" / "stop-review-gate.md"
 _MAX_DIFF_BYTES = 32768
-# Untracked files nobody has decided to share yet: named in the prompt, but
-# their content never leaves the machine. Matched against every path component.
-_SECRET_NAMES = (
-    ".env*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore",
-    "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".ssh", ".aws", ".gnupg",
-    ".npmrc", ".netrc", ".pypirc", ".pgpass", ".git-credentials", "*.tfvars", "*.tfstate*",
-    "*secret*", "*credential*", "*password*",
-)
 # Our own companion's delegate command, as run by /agy:delegate.
 _DELEGATE_RE = re.compile(r"agy_companion\.py[\"']?\s+delegate\b")
 
@@ -102,43 +94,6 @@ def _run_git_diff(repo_root, args):
     )
 
 
-def _untracked_diff(repo_root, max_bytes):
-    """Untracked, non-ignored files rendered as new-file diffs, since `git
-    diff` never shows them. Stops once `max_bytes` is exceeded; the caller cuts
-    the text to size. Secret-looking names, symlinks, and binary files are
-    named without their content."""
-    try:
-        proc = _run_git_diff(repo_root, ["ls-files", "-z", "--others", "--exclude-standard"])
-    except (OSError, subprocess.SubprocessError):
-        return ""  # keep the tracked diff the caller already has
-    if proc.returncode != 0:
-        return ""
-    parts = []
-    size = 0
-    for name in filter(None, proc.stdout.split("\0")):
-        if size > max_bytes:
-            break
-        path = Path(repo_root) / name
-        body = "(content not shown)"
-        secret = any(
-            fnmatch.fnmatch(part, pattern)
-            for part in name.lower().split("/") for pattern in _SECRET_NAMES
-        )
-        if path.is_file() and not path.is_symlink() and not secret:
-            try:
-                with open(str(path), "rb") as f:
-                    raw = f.read(max_bytes + 1)
-            except OSError:
-                raw = b"\0"
-            if b"\0" not in raw:
-                lines = raw.decode("utf-8", errors="replace").splitlines()
-                body = "\n".join("+" + line for line in lines)
-        part = "--- /dev/null\n+++ b/{}\n{}\n".format(name, body)
-        parts.append(part)
-        size += len(part.encode("utf-8"))
-    return "".join(parts)
-
-
 def _collect_working_tree_diff(repo_root):
     """Collect working-tree diff (`git diff HEAD`, falling back to `git diff`
     on an unborn branch) plus untracked files, capped at 32768 bytes with a
@@ -149,7 +104,11 @@ def _collect_working_tree_diff(repo_root):
             proc = _run_git_diff(repo_root, ["diff"])
         if proc.returncode != 0:
             return ""
-        diff_text = (proc.stdout or "") + _untracked_diff(repo_root, _MAX_DIFF_BYTES)
+        diff_text = proc.stdout or ""
+        try:
+            diff_text += untracked_diff(repo_root, _MAX_DIFF_BYTES)[0]
+        except GitTargetError:
+            pass  # keep the tracked diff
     except Exception:
         return ""
 

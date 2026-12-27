@@ -147,6 +147,11 @@ and reasoning effort overrides directly to `agy`. `--dry-run` previews the
 prompt without invoking `agy`. `--background` launches detached and returns
 a job id immediately — check it with `/agy:status`, harvest it with `/agy:result`.
 
+A working-tree review includes new untracked files, up to 64 KB of them.
+Symlinks, binaries, and files whose path looks secret (same name filter as the
+review gate) are named to `agy` without their content, and a `note:` on stderr
+tells you which files were not sent in full.
+
 ### `/agy:adversarial-review [--dry-run] [--background] [--scope ...] [--base <ref>] [--model <m>] [--effort <e>] [--timeout <s>] [--json] [focus ...]`
 
 A second, steerable review command whose posture is to argue against the

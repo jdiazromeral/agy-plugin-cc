@@ -12,8 +12,18 @@ selection from here, so this module must never import any of them, nor
 `companion.cli` (which imports all seven subcommands at module level and
 would make any such import circular) — stdlib only.
 """
+import fnmatch
 import subprocess
 from pathlib import Path
+
+# Untracked files nobody has decided to share yet: named in the prompt, but
+# their content never leaves the machine. Matched against every path component.
+_SECRET_NAMES = (
+    ".env*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore",
+    "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".ssh", ".aws", ".gnupg",
+    ".npmrc", ".netrc", ".pypirc", ".pgpass", ".git-credentials", "*.tfvars", "*.tfstate*",
+    "*secret*", "*credential*", "*password*",
+)
 
 
 class GitTargetError(Exception):
@@ -131,13 +141,77 @@ def _detect_default_branch(cwd):
 def _working_tree_state(cwd):
     staged = _lines(_git_output(cwd, ["diff", "--cached", "--name-only"]))
     unstaged = _lines(_git_output(cwd, ["diff", "--name-only"]))
-    untracked = _lines(_git_output(cwd, ["ls-files", "--others", "--exclude-standard"]))
+    untracked = _untracked_files(ensure_git_repository(cwd))
     return {
         "staged": staged,
         "unstaged": unstaged,
         "untracked": untracked,
         "is_dirty": bool(staged or unstaged or untracked),
     }
+
+
+def _untracked_files(repo_root):
+    """Untracked, non-ignored paths. Run from the root: unlike `git diff`,
+    `ls-files` only lists what is under its cwd."""
+    output = _git_output(repo_root, ["ls-files", "-z", "--others", "--exclude-standard"])
+    return [name for name in output.split("\0") if name]
+
+
+def untracked_diff(repo_root, max_bytes):
+    """Untracked files rendered as new-file diffs, since `git diff` never
+    shows them. Returns (text, withheld): `withheld` lists every path whose
+    content is not fully in the text. Secret-looking names, symlinks, and
+    binary files are named without their content; past `max_bytes` of text,
+    content is cut and the remaining files are only counted."""
+    names = _untracked_files(repo_root)
+    parts = []
+    withheld = []
+    size = 0
+    for index, name in enumerate(names):
+        if size >= max_bytes:
+            parts.append("... [size limit reached: {} more untracked file(s) not shown]\n".format(
+                len(names) - index))
+            withheld.extend(names[index:])
+            break
+        content = _shareable_content(repo_root, name, max_bytes + 1)
+        if content is None:
+            body = "(content not shown: possible secret, symlink, or not a text file)"
+            withheld.append(name)
+        else:
+            # Split on "\n" only, as git does: other separators would shrink the
+            # text and could hide that the file was cut.
+            lines = content.split("\n")
+            if lines[-1] == "":
+                lines.pop()
+            body = "\n".join("+" + line for line in lines)
+            encoded = body.encode("utf-8")
+            if size + len(encoded) > max_bytes:
+                body = encoded[:max_bytes - size].decode("utf-8", errors="ignore")
+                body += "\n... [size limit reached: rest of this file not shown]"
+                withheld.append(name)
+        part = "--- /dev/null\n+++ b/{}\n{}\n".format(name, body)
+        parts.append(part)
+        size += len(part.encode("utf-8"))
+    return "".join(parts), withheld
+
+
+def _shareable_content(repo_root, name, max_bytes):
+    """Up to `max_bytes` of an untracked file's text, or None when its
+    content must not or cannot be sent."""
+    path = Path(repo_root) / name
+    if any(
+        fnmatch.fnmatch(part, pattern)
+        for part in name.lower().split("/") for pattern in _SECRET_NAMES
+    ):
+        return None
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        with open(str(path), "rb") as f:
+            raw = f.read(max_bytes)
+    except OSError:
+        return None
+    return None if b"\0" in raw else raw.decode("utf-8", errors="replace")
 
 
 # --- sizing --------------------------------------------------------------
@@ -158,9 +232,8 @@ def target_size(cwd, target):
     state = _working_tree_state(cwd)
     staged_files, staged_ins, staged_del = _numstat(cwd, ["--cached"])
     unstaged_files, unstaged_ins, unstaged_del = _numstat(cwd, [])
-    # Untracked files add to the file count only: they never appear in any
-    # `git diff`, and this function sizes the change rather than reading file
-    # content, so there is no line-accurate insertion count for them.
+    # Untracked files add to the file count only: `git diff --numstat` never
+    # lists them, and this function does not read file content.
     all_files = set(staged_files) | set(unstaged_files) | set(state["untracked"])
     return {
         "files": len(all_files),
@@ -197,7 +270,8 @@ def _run_git(cwd, args):
             cwd=cwd,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
     except FileNotFoundError:
