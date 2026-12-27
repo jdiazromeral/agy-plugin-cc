@@ -206,7 +206,6 @@ def run_stop_review(repo_root, input_payload, config=None):
 
     cmd = [
         "agy",
-        "-p",
         "--effort", "low",
         "--print-timeout", "15s",
         "--sandbox",
@@ -215,7 +214,7 @@ def run_stop_review(repo_root, input_payload, config=None):
     model = config.get("stop_review_gate_model") if isinstance(config, dict) else None
     if isinstance(model, str) and model.strip():
         cmd.extend(["--model", model.strip()])
-    cmd.append(prompt)
+    cmd.extend(["-p", prompt])  # -p takes the next argument as the prompt
 
     try:
         proc = subprocess.run(

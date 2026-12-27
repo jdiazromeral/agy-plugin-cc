@@ -291,6 +291,9 @@ class StopReviewGateHookLogicTest(unittest.TestCase):
             agy_calls = [c[0][0] for c in mock_run.call_args_list if c[0][0][0] == "agy"]
             self.assertEqual(len(agy_calls), 1)
             cmd = agy_calls[0]
+            # agy takes whatever follows -p as the prompt, a flag included.
+            self.assertEqual(cmd[-2], "-p")
+            self.assertIn("<task>", cmd[-1])
             self.assertNotIn("--dangerously-skip-permissions", cmd)
             self.assertNotIn("gemini-3.8-flash-high", cmd)
             self.assertNotIn("--model", cmd)

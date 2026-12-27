@@ -422,6 +422,11 @@ Verified empirically against `agy` 1.1.6 on 2026-07-24. Full evidence lives in
   and no Bash timeout, while the Bash tool stops waiting at 120s by default and
   600s at most, and the companion waits 300s. Review and advise run in the
   foreground with `timeout: 600000`. `tests/test_command_docs.py` pins both.
+- **`agy -p` takes the next argument as the prompt, even a flag.** The Stop gate
+  ran `agy -p --effort low … <prompt>`; agy exited 2 and the gate failed open,
+  so it never reviewed anything. The fake `agy` does not enforce this. Found by
+  running the hook against the real binary (2026-12-27); keep `-p` and its text
+  adjacent.
 - **Free text reaches the companion on stdin.** `delegate -` and
   `adversarial-review -` read it from a quoted heredoc, so the shell never
   interprets it. Positional text still works for scripted callers.
