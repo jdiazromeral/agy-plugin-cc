@@ -4,7 +4,7 @@ Use the **Antigravity CLI (`agy`)** from inside Claude Code — for code review,
 to delegate tasks and track them in the background.
 
 > **Status: pre-alpha (v0.7.0).** All eight commands below (including `/agy:advise`)
-> are implemented and covered by an offline test suite (551 tests against a fake
+> are implemented and covered by an offline test suite (556 tests against a fake
 > `agy` on `PATH`, never the real binary — `make check` prints the authoritative count).
 >
 > **All eight commands have been run end to end against a real, authenticated

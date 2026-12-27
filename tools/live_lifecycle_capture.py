@@ -23,7 +23,7 @@ Phase C is the reason this file is not just a smoke test: it asserts the
 process is gone, not that the command said so.
 
 Everything runs against a throwaway scratch repo with an isolated
-CLAUDE_PLUGIN_DATA, so it never touches this repo or a developer's real job
+AGY_COMPANION_DATA, so it never touches this repo or a developer's real job
 state.
 
 Standard library only. Python 3.9-compatible syntax.
@@ -294,7 +294,7 @@ def main():
     bootstrap_scratch_repo(repo)
 
     env = dict(os.environ)
-    env["CLAUDE_PLUGIN_DATA"] = str(plugin_data)
+    env["AGY_COMPANION_DATA"] = str(plugin_data)
     env["AGY_COMPANION_SESSION_ID"] = "live-lifecycle"
 
     print("scratch_dir:", root)

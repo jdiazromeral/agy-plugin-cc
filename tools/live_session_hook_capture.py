@@ -95,7 +95,7 @@ def assert_throwaway(scratch_root):
 
 
 def bootstrap_scratch(scratch_root):
-    """Fresh throwaway git repo + fresh `$CLAUDE_PLUGIN_DATA`. The repo must
+    """Fresh throwaway git repo + fresh `$AGY_COMPANION_DATA`. The repo must
     be a real git repo because `companion.git.ensure_git_repository` resolves
     the repo root before `status` reads anything."""
     repo = scratch_root / "repo"
@@ -120,7 +120,7 @@ def seed_jobs(repo, plugin_data, session_id):
     visible in the session-scoped view — which would destroy the
     discriminator."""
     scripts_dir = REPO_ROOT / "plugins" / "agy" / "scripts"
-    env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(plugin_data))
+    env = dict(os.environ, AGY_COMPANION_DATA=str(plugin_data))
     code = (
         "import sys; sys.path.insert(0, {scripts!r})\n"
         "from companion import state\n"
@@ -188,7 +188,7 @@ def run_probe(prompt, session_id, repo, plugin_data, out_prefix, timeout,
         "stream-json",
         "--verbose",
     ]
-    env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(plugin_data))
+    env = dict(os.environ, AGY_COMPANION_DATA=str(plugin_data))
     result = subprocess.run(
         cmd,
         cwd=str(repo),
