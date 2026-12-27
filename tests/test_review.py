@@ -206,6 +206,88 @@ class UntrackedFileOnlyTest(unittest.TestCase):
         self.assertEqual(payload["size"]["files"], 1)
 
 
+class UntrackedContentTest(unittest.TestCase):
+    """`git diff` never shows an untracked file, so its content has to be
+    added: otherwise agy approves a change it was never shown."""
+
+    def _dry_run(self, repo, cwd=None, command="review", extra=()):
+        result = subprocess.run(
+            [sys.executable, str(COMPANION), command, "--dry-run", "--json", *extra],
+            cwd=str(cwd or repo), env=_repo_env(), capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout), result.stderr
+
+    def test_both_review_commands_send_untracked_content(self):
+        for command in ("review", "adversarial-review"):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as tmp:
+                repo = _init_repo(tmp)
+                (repo / "new ñ.py").write_text("print('new-content')\n", encoding="utf-8")
+                payload, err = self._dry_run(repo, command=command)
+                self.assertIn("+++ b/new ñ.py", payload["prompt"])
+                self.assertIn("+print('new-content')", payload["prompt"])
+                self.assertEqual(err, "")
+
+    def test_from_a_subdirectory_the_whole_repo_is_covered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_repo(tmp)
+            (repo / "sub").mkdir()
+            (repo / "new.py").write_text("root-content\n", encoding="utf-8")
+            payload, _ = self._dry_run(repo, cwd=repo / "sub")
+        self.assertEqual(payload["size"]["files"], 1)
+        self.assertIn("+root-content", payload["prompt"])
+
+    def test_staged_scope_leaves_untracked_content_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_repo(tmp)
+            (repo / "new.py").write_text("new-content\n", encoding="utf-8")
+            payload, _ = self._dry_run(repo, extra=("--scope", "staged"))
+        self.assertNotIn("new-content", payload["prompt"])
+
+    def test_withheld_files_are_named_to_agy_and_to_the_user(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_repo(tmp)
+            (repo / ".env").write_text("secret-content\n", encoding="utf-8")
+            (repo / "blob.bin").write_bytes(b"\0binary-content")
+            payload, err = self._dry_run(repo)
+        self.assertNotIn("secret-content", payload["prompt"])
+        self.assertNotIn("binary-content", payload["prompt"])
+        for name in (".env", "blob.bin"):
+            self.assertIn(name, payload["prompt"])
+            self.assertIn(name, err)
+
+    def test_oversized_untracked_content_is_cut_and_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_repo(tmp)
+            (repo / "a_big.txt").write_text("x\n" * 200000, encoding="utf-8")
+            (repo / "b_small.txt").write_text("small-content\n", encoding="utf-8")
+            payload, err = self._dry_run(repo)
+        self.assertLess(len(payload["prompt"]), review._MAX_UNTRACKED_BYTES + 5000)
+        self.assertIn("size limit", payload["prompt"])
+        self.assertIn("a_big.txt", err)
+        self.assertIn("b_small.txt", err)
+
+    def test_oversized_crlf_file_is_never_cut_silently(self):
+        # Splitting on CRLF would shrink the text back under the limit.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_repo(tmp)
+            line = b"x" * 9 + b"\r\n"  # 11 bytes; the read cap falls on a line end
+            cap = review._MAX_UNTRACKED_BYTES + 1
+            first = b"x" * (cap % 11 + 9) + b"\r\n"
+            (repo / "crlf.txt").write_bytes(first + line * (cap // 11 + 5))
+            payload, err = self._dry_run(repo)
+        self.assertIn("size limit", payload["prompt"])
+        self.assertIn("crlf.txt", err)
+
+    def test_non_utf8_change_does_not_crash_the_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_repo(tmp)
+            (repo / "latin.txt").write_bytes(b"caf\xe9\n")
+            _git(repo, "add", ".")
+            payload, _ = self._dry_run(repo)
+        self.assertIn("+caf", payload["prompt"])
+
+
 class StagedOnlyTest(unittest.TestCase):
     def test_scope_staged_sizes_only_the_index(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -56,6 +56,10 @@ or summarize a review.
 With `--dry-run`, it resolves and sizes the review target and prints the
 exact prompt that would be sent to `agy`, without invoking it.
 
+A working-tree review sends new untracked files too. Files that look like
+secrets, symlinks, binaries, and anything past 64 KB are not sent in full: a
+`note:` line names them. Include that line in what you present.
+
 With `--background`, it launches `agy` detached (writing to a persistent log
 under this repo's state dir) and returns immediately, printing the job id
 instead of waiting for and rendering the review. Check progress later with

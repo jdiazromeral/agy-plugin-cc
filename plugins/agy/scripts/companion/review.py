@@ -38,6 +38,7 @@ from companion.git import (
     ensure_git_repository,
     resolve_target,
     target_size,
+    untracked_diff,
 )
 from companion.launch import (
     _AGY_TIMEOUT_SECONDS,
@@ -88,6 +89,10 @@ _AGY_AGENT_NAME = "agy-review"
 # answer here, and the cutoff itself is always stated in the rendered
 # prompt text (never a silent drop) — see _format_manifest.
 _MANIFEST_MAX_FILES = 300
+
+# Cap on untracked content: a stray data file must not swamp the prompt, which
+# travels as one command-line argument.
+_MAX_UNTRACKED_BYTES = 65536
 
 
 class AgyLaunchError(Exception):
@@ -499,16 +504,24 @@ def _run_background_review(
 def _diff_text(cwd, target):
     """The raw diff text for the resolved **review target**, embedded
     directly in the prompt sent to agy (see _REVIEW_INSTRUCTIONS_TEMPLATE).
-    Mirrors companion.git.target_size's mode handling; like sizing,
-    untracked files are not represented here (no `git diff` output exists
-    for them)."""
+    Mirrors companion.git.target_size's mode handling. Working-tree mode
+    includes untracked files; those not sent in full are named on stderr, so
+    the user knows what the review did not cover."""
     mode = target["mode"]
     if mode == "staged":
         return _git_output(cwd, ["diff", "--cached"])
     if mode == "branch":
         return _git_output(cwd, ["diff", "{}...HEAD".format(target["base_ref"])])
-    # working-tree: staged + unstaged changes to tracked files.
-    return _git_output(cwd, ["diff", "--cached"]) + _git_output(cwd, ["diff"])
+    untracked, withheld = untracked_diff(ensure_git_repository(cwd), _MAX_UNTRACKED_BYTES)
+    if withheld:
+        more = len(withheld) - 10
+        print(
+            "note: untracked files not sent to agy in full: {}{}".format(
+                ", ".join(withheld[:10]), " and {} more".format(more) if more > 0 else ""
+            ),
+            file=sys.stderr,
+        )
+    return _git_output(cwd, ["diff", "--cached"]) + _git_output(cwd, ["diff"]) + untracked
 
 
 def _tracked_files(cwd):
