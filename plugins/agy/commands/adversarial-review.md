@@ -4,11 +4,25 @@ argument-hint: '[--repo <path>] [--dry-run] [--background] [--scope auto|working
 allowed-tools: Bash(python3:*)
 ---
 
-Run:
+Raw user request:
+$ARGUMENTS
+
+Run the companion with the user's flags. Pass any focus text word for word
+through a **quoted heredoc**, never on the command line, where the shell would
+mangle or execute quotes, backticks and `$`:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/agy_companion.py" adversarial-review $ARGUMENTS
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/agy_companion.py" adversarial-review [flags] - <<'AGY_FOCUS'
+<focus text>
+AGY_FOCUS
 ```
+
+With no focus text, drop the `-` and the heredoc.
+
+Run it with the Bash tool's `timeout: 600000`: the companion waits up to 300s
+for agy, longer than the tool's default. If the user passes `--timeout` above
+570, use `run_in_background: true` instead and present the output when the
+task finishes.
 
 Present the companion's output to the user verbatim — do not paraphrase or
 summarize what it reports.

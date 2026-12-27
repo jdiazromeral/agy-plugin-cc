@@ -10,6 +10,11 @@ Run:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/agy_companion.py" review $ARGUMENTS
 ```
 
+Run it with the Bash tool's `timeout: 600000`: the companion waits up to 300s
+for agy, longer than the tool's default. If the user passes `--timeout` above
+570, use `run_in_background: true` instead and present the output when the
+task finishes.
+
 Present the companion's output to the user verbatim — do not paraphrase or
 summarize what it reports.
 

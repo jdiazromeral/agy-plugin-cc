@@ -10,7 +10,7 @@ fails. The five read-only commands are never required to declare it.
 `lint._check_model_invocation()` derives this from content: it walks
 `plugins/agy/commands/*.md`, resolves which companion subcommand each one
 invokes (directly, or — for a command that forwards to a subagent via the
-`Agent` tool, like `/agy:delegate` — by reading the referenced agent file
+`Agent` tool — by reading the referenced agent file
 under `plugins/agy/agents/`), and looks up that subcommand's own module for
 the `DANGEROUS` marker. Never a hardcoded list of command filenames — the
 fixture test below proves the rule is genuinely content-derived, not two
@@ -133,12 +133,9 @@ class ModelInvocationCheckTest(unittest.TestCase):
         self.assertNotIn("peek.md", problem_files)
 
     def test_check_resolves_subcommand_through_a_subagent_forward(self):
-        # /agy:delegate never invokes the companion directly in its own
-        # body — it forwards to the agy-delegate subagent, whose file is
-        # the one with the literal invocation. Prove the resolver follows
-        # that forward with a fabricated command + agent pair, rather than
-        # relying on delegate.md/agy-delegate.md alone (which the first
-        # test already covers end to end).
+        # No shipped command forwards to a subagent today; one that did
+        # would hide the literal invocation in the agent's file. Prove the
+        # resolver follows such a forward with a fabricated pair.
         fake_subcommands = {"obliterate": SimpleNamespace(DANGEROUS=True)}
         with tempfile.TemporaryDirectory() as tmp:
             commands_dir = Path(tmp) / "commands"

@@ -13,9 +13,11 @@ Safety invariants (non-negotiable):
 4. Dirty check: exits 0 immediately if working tree has no uncommitted changes.
 5. Fast sandboxed parameterization: uses --effort low --print-timeout 15s
    --sandbox --disable-slash-commands (plus optional --model when configured),
-   splicing the working-tree diff directly into the prompt.
+   splicing the working-tree diff, untracked files included, directly into
+   the prompt.
 6. Fail-open: on timeout, crash, or unexpected output, emits ALLOW with a warning to stderr.
 """
+import fnmatch
 import json
 import os
 import subprocess
@@ -30,6 +32,9 @@ from companion import state  # noqa: E402
 
 _PROMPT_TEMPLATE_PATH = _SCRIPTS_DIR.parent / "prompts" / "stop-review-gate.md"
 _MAX_DIFF_BYTES = 32768
+# Untracked files nobody has decided to share yet: named in the prompt, but
+# their content never leaves the machine.
+_SECRET_NAMES = (".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*")
 
 
 def _emit_decision(decision, reason=None):
@@ -89,16 +94,48 @@ def _run_git_diff(repo_root, args):
     )
 
 
+def _untracked_diff(repo_root, max_bytes):
+    """Untracked, non-ignored files rendered as new-file diffs, since `git
+    diff` never shows them. Stops once `max_bytes` is exceeded; the caller cuts
+    the text to size. Secret-looking names, symlinks, and binary files are
+    named without their content."""
+    proc = _run_git_diff(repo_root, ["ls-files", "-z", "--others", "--exclude-standard"])
+    if proc.returncode != 0:
+        return ""
+    parts = []
+    size = 0
+    for name in filter(None, proc.stdout.split("\0")):
+        if size > max_bytes:
+            break
+        path = Path(repo_root) / name
+        body = "(content not shown)"
+        secret = any(fnmatch.fnmatch(path.name.lower(), p) for p in _SECRET_NAMES)
+        if path.is_file() and not path.is_symlink() and not secret:
+            try:
+                with open(str(path), "rb") as f:
+                    raw = f.read(max_bytes + 1)
+            except OSError:
+                raw = b"\0"
+            if b"\0" not in raw:
+                lines = raw.decode("utf-8", errors="replace").splitlines()
+                body = "\n".join("+" + line for line in lines)
+        part = "--- /dev/null\n+++ b/{}\n{}\n".format(name, body)
+        parts.append(part)
+        size += len(part.encode("utf-8"))
+    return "".join(parts)
+
+
 def _collect_working_tree_diff(repo_root):
     """Collect working-tree diff (`git diff HEAD`, falling back to `git diff`
-    on an unborn branch), capped at 32768 bytes with a clear truncation marker."""
+    on an unborn branch) plus untracked files, capped at 32768 bytes with a
+    clear truncation marker."""
     try:
         proc = _run_git_diff(repo_root, ["diff", "HEAD"])
         if proc.returncode != 0:
             proc = _run_git_diff(repo_root, ["diff"])
         if proc.returncode != 0:
             return ""
-        diff_text = proc.stdout or ""
+        diff_text = (proc.stdout or "") + _untracked_diff(repo_root, _MAX_DIFF_BYTES)
     except Exception:
         return ""
 
@@ -159,7 +196,7 @@ def run_stop_review(repo_root, input_payload, config=None):
     diff_block = (
         "Working tree diff:\n```diff\n{}\n```".format(diff_text)
         if diff_text
-        else "Working tree diff:\n(no tracked diff)"
+        else "Working tree diff:\n(no diff)"
     )
     template = _load_prompt_template()
     prompt = (

@@ -102,8 +102,8 @@ def _direct_subcommands(text, known_names):
 def _load_agents(agents_dir):
     """Map an agent's declared name (frontmatter `name:`, falling back to
     its filename/directory stem) to its .md file. Agent files live either
-    flat (`agents/<name>.md`) or in a subdirectory (`agents/<name>/agent.md`)
-    — both shapes are shipped in this repo today."""
+    flat (`agents/<name>.md`) or in a subdirectory (`agents/<name>/agent.md`).
+    None ship today; the guard stays for the next one."""
     agents = {}
     if not agents_dir.exists():
         return agents
@@ -120,8 +120,7 @@ def _resolve_subcommands(command_path, agents, known_names):
     """Which companion subcommand(s) does this command file's body reach?
     First look for a direct `agy_companion.py <subcommand>` invocation in
     the command's own text. If none is found, the command's body instead
-    names an Agent-tool forward to a subagent (e.g. /agy:delegate forwards
-    to agy-delegate) — find which known agent name is mentioned in the
+    names an Agent-tool forward to a subagent — find which known agent name is mentioned in the
     text and resolve the subcommand from THAT file's own direct
     invocation instead. Never a hardcoded command->agent pair."""
     text = command_path.read_text(encoding="utf-8")

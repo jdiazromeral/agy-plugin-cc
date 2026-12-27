@@ -40,11 +40,6 @@ class VendoredAgentPathTest(unittest.TestCase):
             REPO_ROOT / "plugins" / "agy" / "agy-agents" / _REVIEW / "agent.md",
         )
 
-    def test_claude_agents_dir_contains_only_agy_delegate(self):
-        agents_dir = REPO_ROOT / "plugins" / "agy" / "agents"
-        entries = sorted(p.name for p in agents_dir.iterdir())
-        self.assertEqual(entries, ["agy-delegate.md"])
-
 
 class MaterializeTest(unittest.TestCase):
     def test_stages_the_agent_at_the_exact_path_agy_resolves(self):
