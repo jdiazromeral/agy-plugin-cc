@@ -25,7 +25,6 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PLUGIN_ROOT = REPO_ROOT / "plugins" / "agy"
 COMMANDS_DIR = PLUGIN_ROOT / "commands"
-AGENTS_DIR = PLUGIN_ROOT / "agents"
 
 BANNED_WORDS = ("broker", "app-server", "remote control")
 _SCANNED_SUFFIXES = (".py", ".md", ".json")
@@ -99,52 +98,13 @@ def _direct_subcommands(text, known_names):
     return {name for name in _INVOCATION_RE.findall(text) if name in known_names}
 
 
-def _load_agents(agents_dir):
-    """Map an agent's declared name (frontmatter `name:`, falling back to
-    its filename/directory stem) to its .md file. Agent files live either
-    flat (`agents/<name>.md`) or in a subdirectory (`agents/<name>/agent.md`)
-    — both shapes are shipped in this repo today."""
-    agents = {}
-    if not agents_dir.exists():
-        return agents
-    for path in agents_dir.glob("*.md"):
-        name = _frontmatter_field(path, "name") or path.stem
-        agents[name] = path
-    for path in agents_dir.glob("*/agent.md"):
-        name = _frontmatter_field(path, "name") or path.parent.name
-        agents[name] = path
-    return agents
-
-
-def _resolve_subcommands(command_path, agents, known_names):
-    """Which companion subcommand(s) does this command file's body reach?
-    First look for a direct `agy_companion.py <subcommand>` invocation in
-    the command's own text. If none is found, the command's body instead
-    names an Agent-tool forward to a subagent (e.g. /agy:delegate forwards
-    to agy-delegate) — find which known agent name is mentioned in the
-    text and resolve the subcommand from THAT file's own direct
-    invocation instead. Never a hardcoded command->agent pair."""
-    text = command_path.read_text(encoding="utf-8")
-    direct = _direct_subcommands(text, known_names)
-    if direct:
-        return direct
-    for agent_name, agent_path in agents.items():
-        if re.search(r"\b" + re.escape(agent_name) + r"\b", text):
-            agent_text = agent_path.read_text(encoding="utf-8")
-            forwarded = _direct_subcommands(agent_text, known_names)
-            if forwarded:
-                return forwarded
-    return set()
-
-
-def _model_invocation_problems(commands_dir, agents_dir, subcommands):
+def _model_invocation_problems(commands_dir, subcommands):
     problems = []
     if not commands_dir.exists():
         return problems
-    agents = _load_agents(agents_dir)
     known_names = set(subcommands)
     for command_path in sorted(commands_dir.glob("*.md")):
-        reached = _resolve_subcommands(command_path, agents, known_names)
+        reached = _direct_subcommands(command_path.read_text(encoding="utf-8"), known_names)
         dangerous = sorted(
             name for name in reached if getattr(subcommands[name], "DANGEROUS", False)
         )
@@ -166,7 +126,7 @@ def _check_model_invocation():
     sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
     from companion import cli  # local import: only needed for this one check
 
-    return _model_invocation_problems(COMMANDS_DIR, AGENTS_DIR, cli._SUBCOMMANDS)
+    return _model_invocation_problems(COMMANDS_DIR, cli._SUBCOMMANDS)
 
 
 def main():

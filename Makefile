@@ -38,7 +38,9 @@ check-live-free:
 	python3 tools/live_delegate_capture.py --free-only
 
 # Claude Code plugin evals with deterministic graders. Local only, spends
-# Claude tokens, no agy quota. Never a prerequisite of `check`.
+# Claude tokens, no agy quota. --scaffold runs each case's own scaffold.sh,
+# which creates its scratch git repo. macOS's /usr/bin/git is a stub that cannot
+# run in the eval sandbox, so the real binary goes first on PATH. Never a prerequisite of `check`.
 check-evals:
-	claude plugin eval plugins/agy --runs 1 --threshold 0.9 --allow-tools Bash --trust-plugin --ablation none --no-publish
+	PATH="$$(git --exec-path):$$PATH" claude plugin eval plugins/agy --concurrency 5 --runs 1 --threshold 0.9 --allow-tools Bash --trust-plugin --ablation none --no-publish --scaffold
 

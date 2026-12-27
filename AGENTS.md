@@ -417,11 +417,27 @@ Verified empirically against `agy` 1.1.6 on 2026-07-24. Full evidence lives in
   telemetry, but pseudo-TTY or interactive modes are unworkable for headless background
   delegation. Detailed analysis and trade-offs are preserved in
   `docs/delegate-mode-verdict.md`.
-- **Tighter, cheaper delegate subagent (modernize-127 M7).**
-  `plugins/agy/agents/agy-delegate.md` specifies `maxTurns: 2`, `omitClaudeMd: true`,
-  and `effort: low`. Omitting project context instructions (CLAUDE.md) saves
-  unnecessary context expansion for pure CLI task handoff, ensuring deterministic
-  and minimal token burn.
+- **`/agy:delegate` has no subagent; Claude runs the companion as a background
+  Bash task.** The `agy-delegate` forwarder (modernize-127 M7) had `maxTurns: 2`
+  and no Bash timeout, while the Bash tool stops waiting at 120s by default and
+  600s at most, and the companion waits 300s. Review and advise run in the
+  foreground with `timeout: 600000`. `tests/test_command_docs.py` pins both.
+- **`agy -p` takes the next argument as the prompt, even a flag.** The Stop gate
+  ran `agy -p --effort low … <prompt>`; agy exited 2 and the gate failed open,
+  so it never reviewed anything. The fake `agy` does not enforce this. Found by
+  running the hook against the real binary (2026-12-27); keep `-p` and its text
+  adjacent.
+- **Stop fires while a background Bash task is still running** (measured on
+  2.1.358, 2026-12-27); its payload lists the task in `background_tasks`. The
+  gate skips while an `/agy:delegate` runs, or it would review a half-made
+  change. A detached `--background` job is not listed there.
+- **Free text reaches the companion on stdin.** `delegate -` and
+  `adversarial-review -` read it from a quoted heredoc, so the shell never
+  interprets it. Positional text still works for scripted callers.
+- **An eval runs in an empty directory that is not a git repo.** The first
+  graders matched words like `status` in the trace, so they passed while the
+  companion failed with "not a git repository" (seen 2026-12-27). Each case now
+  scaffolds a repo and matches exact output; `tests/test_evals.py` enforces it.
 - **Testing tiers and eval mechanics (modernize-127 M8).** The test suite spans
   four tiers (`make check`, `make check-live-free`, `make check-evals`, `make check-live`).
   `evals/` test cases use deterministic regex graders with `target: trace` and JS RegExp
@@ -448,9 +464,8 @@ Verified empirically against `agy` 1.1.6 on 2026-07-24. Full evidence lives in
     back (`delegate.py` surfaces this cleanly via `CONVERSATION_NOT_FOUND_RE`).
   - `agy 1.5.22+` ships native `agy usage --json` (used by `companion.probe`
     and `companion.setup` for the quota summary).
-  - Vendored `agy` agents moved to `plugins/agy/agy-agents/` so
-    `plugins/agy/agents/` holds only Claude Code subagents
-    (`agy-delegate.md`).
+  - Vendored `agy` agents moved to `plugins/agy/agy-agents/`, because Claude
+    Code registers everything in `plugins/agy/agents/` as its own subagent.
   - `setup.MIN_AGY_VERSION` raised to `(1, 5, 22)` (`"1.5.22"`).
   - `plugins/agy/scripts/hooks/stop_review_gate.py` runs read-only
     (`--sandbox`, embedded `git diff`, `--effort low`, no
@@ -569,7 +584,7 @@ Verified empirically against `agy` 1.1.6 on 2026-07-24. Full evidence lives in
 - Use the terms in `.looper/knowledge/glossary.md` exactly — in code, tests,
   and user-facing output.
 - Claude never talks to `agy`. Claude builds a command line. All markdown
-  surfaces (`commands/`, `agents/`) stay thin; logic lives in Python.
+  surfaces (`commands/`, `skills/`) stay thin; logic lives in Python.
 - **Append, never reorder, when registering a subcommand** in `cli.py`'s
   `_SUBCOMMANDS` table (or any other shared dispatch table). Two missions
   extending the same table in parallel merge as a trivial union conflict only
@@ -581,16 +596,10 @@ Verified empirically against `agy` 1.1.6 on 2026-07-24. Full evidence lives in
   Each test module carries its own `_init_repo`/`_git`/`_repo_env` rather
   than importing from a sibling, so a module stays readable and
   independently runnable. Follow it when adding one.
-- **A new companion flag has four surfaces for `delegate`, three for the
-  reviews.** `add_arguments` in the companion module, the command doc's
-  `argument-hint` frontmatter, that doc's prose rules — and, for
-  `/agy:delegate` only, `plugins/agy/agents/agy-delegate.md`'s
-  "Forwarding rules", which enumerate per flag what actually reaches the
-  bash invocation. `review` and `adversarial-review` skip that fourth
-  surface (`allowed-tools: Bash(python3:*)`, invoked directly). Miss the
-  forwarding rule and the flag parses correctly at every level and
-  silently never reaches `agy_companion.py` — and the test suite cannot
-  catch it, because the tests drive the companion directly.
+- **A new companion flag has three surfaces.** `add_arguments` in the companion
+  module, the command doc's `argument-hint` frontmatter, and that doc's prose
+  rules. For `/agy:delegate` and `/agy:adversarial-review` the prose decides
+  what reaches the command line, and the suite cannot catch a flag it omits.
 - **Patch the imported name in each module's own namespace.**
   `delegate.py` and `review.py` each do a bare `import subprocess`, so a
   test that mocks `subprocess.run` to capture the call under test also

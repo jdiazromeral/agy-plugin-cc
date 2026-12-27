@@ -20,6 +20,7 @@ both commands.
 import json
 import sys
 
+from companion import free_text
 from companion import repo as repo_arg
 from companion.git import (
     GitTargetError,
@@ -129,7 +130,7 @@ def add_arguments(parser):
         default=[],
         help="Free-text focus to steer the adversarial review (e.g. 'auth and tenant "
         "isolation'), appended after any flags. Optional — weighted heavily by the agent "
-        "when given, but every other material issue is still reported.",
+        "when given, but every other material issue is still reported. `-` reads it from stdin.",
     )
 
 
@@ -152,7 +153,7 @@ def run(args):
         print("error: {}".format(exc), file=sys.stderr)
         return 1
 
-    focus = " ".join(args.focus).strip()
+    focus = free_text.resolve(args.focus)
     focus_line = "User focus (weight this heavily): {}\n".format(focus) if focus else ""
     review_instructions = _REVIEW_INSTRUCTIONS_TEMPLATE.format(diff=diff_text, focus_line=focus_line)
     prompt = assemble_prompt(

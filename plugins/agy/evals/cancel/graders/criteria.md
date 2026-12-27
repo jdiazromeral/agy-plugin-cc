@@ -2,6 +2,5 @@
 type: regex
 name: cancel_output
 target: trace
-pattern: "(no active agy jobs|cancelled|nothing to cancel|cancel)"
-flags: i
+pattern: "No active agy jobs to cancel for this session"
 ---

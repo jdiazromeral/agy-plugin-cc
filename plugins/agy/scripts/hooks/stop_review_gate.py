@@ -13,11 +13,14 @@ Safety invariants (non-negotiable):
 4. Dirty check: exits 0 immediately if working tree has no uncommitted changes.
 5. Fast sandboxed parameterization: uses --effort low --print-timeout 15s
    --sandbox --disable-slash-commands (plus optional --model when configured),
-   splicing the working-tree diff directly into the prompt.
+   splicing the working-tree diff, untracked files included, directly into
+   the prompt.
 6. Fail-open: on timeout, crash, or unexpected output, emits ALLOW with a warning to stderr.
 """
+import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -30,6 +33,16 @@ from companion import state  # noqa: E402
 
 _PROMPT_TEMPLATE_PATH = _SCRIPTS_DIR.parent / "prompts" / "stop-review-gate.md"
 _MAX_DIFF_BYTES = 32768
+# Untracked files nobody has decided to share yet: named in the prompt, but
+# their content never leaves the machine. Matched against every path component.
+_SECRET_NAMES = (
+    ".env*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore",
+    "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".ssh", ".aws", ".gnupg",
+    ".npmrc", ".netrc", ".pypirc", ".pgpass", ".git-credentials", "*.tfvars", "*.tfstate*",
+    "*secret*", "*credential*", "*password*",
+)
+# Our own companion's delegate command, as run by /agy:delegate.
+_DELEGATE_RE = re.compile(r"agy_companion\.py[\"']?\s+delegate\b")
 
 
 def _emit_decision(decision, reason=None):
@@ -89,16 +102,54 @@ def _run_git_diff(repo_root, args):
     )
 
 
+def _untracked_diff(repo_root, max_bytes):
+    """Untracked, non-ignored files rendered as new-file diffs, since `git
+    diff` never shows them. Stops once `max_bytes` is exceeded; the caller cuts
+    the text to size. Secret-looking names, symlinks, and binary files are
+    named without their content."""
+    try:
+        proc = _run_git_diff(repo_root, ["ls-files", "-z", "--others", "--exclude-standard"])
+    except (OSError, subprocess.SubprocessError):
+        return ""  # keep the tracked diff the caller already has
+    if proc.returncode != 0:
+        return ""
+    parts = []
+    size = 0
+    for name in filter(None, proc.stdout.split("\0")):
+        if size > max_bytes:
+            break
+        path = Path(repo_root) / name
+        body = "(content not shown)"
+        secret = any(
+            fnmatch.fnmatch(part, pattern)
+            for part in name.lower().split("/") for pattern in _SECRET_NAMES
+        )
+        if path.is_file() and not path.is_symlink() and not secret:
+            try:
+                with open(str(path), "rb") as f:
+                    raw = f.read(max_bytes + 1)
+            except OSError:
+                raw = b"\0"
+            if b"\0" not in raw:
+                lines = raw.decode("utf-8", errors="replace").splitlines()
+                body = "\n".join("+" + line for line in lines)
+        part = "--- /dev/null\n+++ b/{}\n{}\n".format(name, body)
+        parts.append(part)
+        size += len(part.encode("utf-8"))
+    return "".join(parts)
+
+
 def _collect_working_tree_diff(repo_root):
     """Collect working-tree diff (`git diff HEAD`, falling back to `git diff`
-    on an unborn branch), capped at 32768 bytes with a clear truncation marker."""
+    on an unborn branch) plus untracked files, capped at 32768 bytes with a
+    clear truncation marker."""
     try:
         proc = _run_git_diff(repo_root, ["diff", "HEAD"])
         if proc.returncode != 0:
             proc = _run_git_diff(repo_root, ["diff"])
         if proc.returncode != 0:
             return ""
-        diff_text = proc.stdout or ""
+        diff_text = (proc.stdout or "") + _untracked_diff(repo_root, _MAX_DIFF_BYTES)
     except Exception:
         return ""
 
@@ -107,6 +158,15 @@ def _collect_working_tree_diff(repo_root):
         return diff_text
     truncated = raw_bytes[:_MAX_DIFF_BYTES].decode("utf-8", errors="ignore")
     return truncated + "\n... [diff truncated at {} bytes]".format(_MAX_DIFF_BYTES)
+
+
+def _delegate_is_running(payload):
+    """Whether agy is still editing the tree on /agy:delegate's behalf. Claude
+    ends its turn while that background task runs, which fires this hook."""
+    return any(
+        task.get("status") == "running" and _DELEGATE_RE.search(task.get("command") or "")
+        for task in payload.get("background_tasks") or []
+    )
 
 
 def _check_circuit_breaker(session_id, repo_root):
@@ -159,7 +219,7 @@ def run_stop_review(repo_root, input_payload, config=None):
     diff_block = (
         "Working tree diff:\n```diff\n{}\n```".format(diff_text)
         if diff_text
-        else "Working tree diff:\n(no tracked diff)"
+        else "Working tree diff:\n(no diff)"
     )
     template = _load_prompt_template()
     prompt = (
@@ -169,7 +229,6 @@ def run_stop_review(repo_root, input_payload, config=None):
 
     cmd = [
         "agy",
-        "-p",
         "--effort", "low",
         "--print-timeout", "15s",
         "--sandbox",
@@ -178,7 +237,7 @@ def run_stop_review(repo_root, input_payload, config=None):
     model = config.get("stop_review_gate_model") if isinstance(config, dict) else None
     if isinstance(model, str) and model.strip():
         cmd.extend(["--model", model.strip()])
-    cmd.append(prompt)
+    cmd.extend(["-p", prompt])  # -p takes the next argument as the prompt
 
     try:
         proc = subprocess.run(
@@ -236,6 +295,11 @@ def main():
     # 2. Opt-in check (default: disabled; zero subprocesses)
     config = state.get_config(repo_root)
     if not config.get("stop_review_gate", False):
+        _emit_decision("allow")
+        return 0
+
+    # The Stop after the delegate finishes reviews its complete change.
+    if _delegate_is_running(payload):
         _emit_decision("allow")
         return 0
 

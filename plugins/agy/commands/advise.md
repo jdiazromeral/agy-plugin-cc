@@ -27,6 +27,11 @@ Question: <the ONE thing you want a verdict on>
 BRIEF
 ```
 
+Run it with the Bash tool's `timeout: 600000`: the companion waits up to 300s
+for agy, longer than the tool's default. If the user passes `--timeout` above
+570, use `run_in_background: true` instead and present the output when the
+task finishes.
+
 Flags go after `advise` (`--dry-run` prints exactly what would be sent, without
 calling agy; `--json` emits JSON instead of plain text on both `--dry-run` and
 live runs). The brief is limited to 16384 bytes; condense, do not paste a

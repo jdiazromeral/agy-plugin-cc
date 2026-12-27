@@ -2,6 +2,5 @@
 type: regex
 name: status_output
 target: trace
-pattern: "(no.*(agy jobs|jobs)|job\\s*\\|\\s*kind|status)"
-flags: i
+pattern: "No agy jobs for the current session in this repo yet"
 ---

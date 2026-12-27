@@ -2,6 +2,5 @@
 type: regex
 name: dry_run_output
 target: trace
-pattern: "(dry run|review prompt|agy-review)"
-flags: i
+pattern: "Prompt that would be sent to agy"
 ---

@@ -4,7 +4,7 @@ Use the **Antigravity CLI (`agy`)** from inside Claude Code — for code review,
 to delegate tasks and track them in the background.
 
 > **Status: pre-alpha (v0.7.0).** All eight commands below (including `/agy:advise`)
-> are implemented and covered by an offline test suite (556 tests against a fake
+> are implemented and covered by an offline test suite (570 tests against a fake
 > `agy` on `PATH`, never the real binary — `make check` prints the authoritative count).
 >
 > **All eight commands have been run end to end against a real, authenticated
@@ -77,7 +77,7 @@ defects and recorded here so they aren't re-derived:
 | `/agy:review` | Resolve a review target (working tree, staged, or branch diff), run it through `agy-review`, and render findings sorted `P0`-`P3` as a table with full finding details below and an overall verdict — or preview the prompt with `--dry-run` |
 | `/agy:adversarial-review` | Same review target selection and launch path as `/agy:review`, but bound to a skeptical `agy-adversarial-review` agent that tries to break confidence in the change rather than validate it; steerable with free-text focus. Read-only, same sorted `P0`-`P3` finding table and detail breakdown |
 | `/agy:advise` | Get a second opinion from `agy` on a plan or approach *before* the work is done. A short brief (goal, plan, constraints, what is verified, one question) is piped on stdin to a tool-less `agy-advisor` agent; no repo is attached and nothing else is sent. Free-text answer, printed as-is; fails closed on a silent fallback. `--dry-run` shows exactly what would be sent. Read-only |
-| `/agy:delegate` | Hand a task to `agy`'s default agent through a thin forwarding subagent, foreground or `--background`, fresh or `--resume`. **Write-capable with no per-action confirmation** (`--dangerously-skip-permissions`) — see the section below before using it |
+| `/agy:delegate` | Hand a task to `agy`'s default agent, foreground or `--background`, fresh or `--resume`. **Write-capable with no per-action confirmation** (`--dangerously-skip-permissions`) — see the section below before using it |
 | `/agy:status` | Show active and recent `agy` jobs for this repo, derived from their persistent logs — including a Stall column (a running job gone quiet too long) and a Usage column (token counts once a job has finished) |
 | `/agy:result` | Print the stored final output of a finished job |
 | `/agy:cancel` | Cancel a running background job |
@@ -98,7 +98,7 @@ repo the job was launched against. As with `--add-dir`, this bounds `agy`'s
 *writes*; it does not bound its reads, since `agy` walks up to parent
 `AGENTS.md`/`CONTEXT.md` regardless of cwd.
 
-Includes the optional read-only Stop-Time Review Gate hook (toggled via `/agy:setup --enable-review-gate|--disable-review-gate`). Not planned: `/transfer` — Codex
+Includes the optional read-only Stop-Time Review Gate hook (toggled via `/agy:setup --enable-review-gate|--disable-review-gate`). When enabled, it sends the working-tree diff to `agy`, including new untracked files; untracked files whose path looks secret (`.env*`, keys, `*credential*`, `.aws/`…) are named but not sent. That is a name filter, not a content scan: keep real secrets in `.gitignore`. Not planned: `/transfer` — Codex
 does it with a protocol-level `externalAgentConfig/import` that `agy` has no
 equivalent for.
 
@@ -119,8 +119,7 @@ Run this first, and again after upgrading `agy`. It reports:
 - whether the **vendored** `agy-review` agent (shipped under
   `plugins/agy/agy-agents/`, specifically
   `plugins/agy/agy-agents/agy-review/agent.md`, workspace-scoped so it never
-  appears in the `agy agents` listing above — whereas `plugins/agy/agents/`
-  holds only the Claude Code subagent `agy-delegate.md`) actually **binds**.
+  appears in the `agy agents` listing above) actually **binds**.
   This uses a free, zero-quota probe (`agy -p ... --disable-slash-commands
   --agent agy-setup-probe-unknown --sandbox --log-file <path> --print-timeout
   30s`, without `--new-project`), reading positive proof from stderr's
@@ -176,8 +175,8 @@ for `/agy:review`.
 ### `/agy:delegate [--background] [--resume|--fresh] [--model <m>] [--effort <e>] <task>`
 
 Hands `<task>` to `agy`'s default agent (never `--agent agy-review` — that's
-review's job) through a thin forwarding subagent, write-capable, in this
-repo. `--resume` continues this repo's last delegate conversation instead of
+review's job), write-capable, in this repo. Claude runs it as a background Bash
+task and shows the output when it finishes. `--resume` continues this repo's last delegate conversation instead of
 starting fresh; `--background` returns a job id immediately.
 
 **What "write-capable" actually means:** delegate always launches with

@@ -9,9 +9,7 @@ fails. The five read-only commands are never required to declare it.
 
 `lint._check_model_invocation()` derives this from content: it walks
 `plugins/agy/commands/*.md`, resolves which companion subcommand each one
-invokes (directly, or — for a command that forwards to a subagent via the
-`Agent` tool, like `/agy:delegate` — by reading the referenced agent file
-under `plugins/agy/agents/`), and looks up that subcommand's own module for
+invokes, and looks up that subcommand's own module for
 the `DANGEROUS` marker. Never a hardcoded list of command filenames — the
 fixture test below proves the rule is genuinely content-derived, not two
 special-cased paths.
@@ -28,7 +26,6 @@ sys.path.insert(0, str(REPO_ROOT / "tools"))
 import lint  # noqa: E402
 
 COMMANDS_DIR = REPO_ROOT / "plugins" / "agy" / "commands"
-AGENTS_DIR = REPO_ROOT / "plugins" / "agy" / "agents"
 
 _READ_ONLY_COMMANDS = (
     "review.md",
@@ -84,9 +81,7 @@ class ModelInvocationCheckTest(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as tmp:
             commands_dir = Path(tmp) / "commands"
-            agents_dir = Path(tmp) / "agents"
             commands_dir.mkdir()
-            agents_dir.mkdir()
 
             unflagged = commands_dir / "wipe.md"
             unflagged.write_text(
@@ -124,51 +119,13 @@ class ModelInvocationCheckTest(unittest.TestCase):
             )
 
             problems = lint._model_invocation_problems(
-                commands_dir, agents_dir, fake_subcommands
+                commands_dir, fake_subcommands
             )
 
         problem_files = {Path(p.split(":", 1)[0]).name for p in problems}
         self.assertIn("wipe.md", problem_files)
         self.assertNotIn("wipe-safe.md", problem_files)
         self.assertNotIn("peek.md", problem_files)
-
-    def test_check_resolves_subcommand_through_a_subagent_forward(self):
-        # /agy:delegate never invokes the companion directly in its own
-        # body — it forwards to the agy-delegate subagent, whose file is
-        # the one with the literal invocation. Prove the resolver follows
-        # that forward with a fabricated command + agent pair, rather than
-        # relying on delegate.md/agy-delegate.md alone (which the first
-        # test already covers end to end).
-        fake_subcommands = {"obliterate": SimpleNamespace(DANGEROUS=True)}
-        with tempfile.TemporaryDirectory() as tmp:
-            commands_dir = Path(tmp) / "commands"
-            agents_dir = Path(tmp) / "agents"
-            commands_dir.mkdir()
-            agents_dir.mkdir()
-
-            (commands_dir / "delegate-wipe.md").write_text(
-                "---\n"
-                "description: forwards to a subagent\n"
-                "---\n\n"
-                "Invoke the `wipe-agent` subagent via the `Agent` tool.\n",
-                encoding="utf-8",
-            )
-            (agents_dir / "wipe-agent.md").write_text(
-                "---\n"
-                "name: wipe-agent\n"
-                "description: thin forwarder\n"
-                "---\n\n"
-                "Use exactly one `Bash` call to invoke "
-                '`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/agy_companion.py" obliterate ...`.\n',
-                encoding="utf-8",
-            )
-
-            problems = lint._model_invocation_problems(
-                commands_dir, agents_dir, fake_subcommands
-            )
-
-        problem_files = {Path(p.split(":", 1)[0]).name for p in problems}
-        self.assertIn("delegate-wipe.md", problem_files)
 
 
 class ManifestSchemaTest(unittest.TestCase):

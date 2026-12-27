@@ -34,8 +34,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from companion import free_text, state, stream_events
 from companion import repo as repo_arg
-from companion import state, stream_events
 from companion.agy_log import find_conversation
 from companion.git import GitTargetError, ensure_git_repository
 from companion.launch import (
@@ -51,9 +51,7 @@ HELP = "Hand a task to agy's default agent, foreground or --background, fresh or
 # Self-declaring marker read by tools/lint.py's model-invocation check
 # (never a second list inside lint.py itself): write-capable, since a bound
 # run launches agy with --dangerously-skip-permissions --sandbox. Any
-# command file whose body reaches this subcommand — directly, or via a
-# subagent forward, like /agy:delegate's forward to agy-delegate — must
-# declare disable-model-invocation: true in its own frontmatter.
+# command file whose body reaches this subcommand must declare disable-model-invocation: true in its own frontmatter.
 DANGEROUS = True
 
 # A delegate-specific trace pattern, deliberately NOT added to
@@ -105,7 +103,8 @@ def add_arguments(parser):
     parser.add_argument(
         "task",
         nargs="+",
-        help="The task to hand to agy. Captures the rest of the command line as one string.",
+        help="The task to hand to agy. Captures the rest of the command line as one string; "
+        "`-` reads it from stdin instead.",
     )
     parser.add_argument(
         "--background",
@@ -151,7 +150,11 @@ def run(args):
         )
         return 1
 
-    task = " ".join(args.task)
+    task = free_text.resolve(args.task)
+    if not task:
+        print("error: the task is empty — nothing was sent to agy.", file=sys.stderr)
+        return 1
+
     try:
         repo_root = ensure_git_repository(repo_arg.resolve_repo(args))
     except GitTargetError as exc:
