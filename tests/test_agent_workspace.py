@@ -24,13 +24,14 @@ from companion.agent_workspace import AgentWorkspaceError  # noqa: E402
 _REVIEW = "agy-review"
 _ADVERSARIAL = "agy-adversarial-review"
 _ADVISOR = "agy-advisor"
+_STOP_GATE = "agy-stop-gate"
 
 
 class VendoredAgentPathTest(unittest.TestCase):
     def test_all_shipped_agents_resolve_to_real_files(self):
         """If this fails, the plugin cannot bind anything — either an agent
         was moved/renamed, or this module's parents[2] hop is wrong."""
-        for name in (_REVIEW, _ADVERSARIAL, _ADVISOR):
+        for name in (_REVIEW, _ADVERSARIAL, _ADVISOR, _STOP_GATE):
             path = agent_workspace.vendored_agent_path(name)
             self.assertTrue(path.is_file(), "vendored agent missing: {}".format(path))
 

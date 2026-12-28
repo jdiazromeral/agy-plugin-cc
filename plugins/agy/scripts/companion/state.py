@@ -55,6 +55,14 @@ def now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
+def resolve_state_root():
+    """Root directory holding per-repo state dirs and session-scoped markers:
+    `<data dir>/state`, where `<data dir>` is `$AGY_COMPANION_DATA`, else
+    `$CLAUDE_PLUGIN_DATA`, else `_FALLBACK_STATE_ROOT`."""
+    plugin_data_dir = os.environ.get(COMPANION_DATA_ENV) or os.environ.get(PLUGIN_DATA_ENV)
+    return Path(plugin_data_dir) / "state" if plugin_data_dir else _FALLBACK_STATE_ROOT
+
+
 def resolve_state_dir(repo_root):
     """The state dir for `repo_root`: `<state root>/<slug>-<hash>`, where
     `<state root>` is the data dir's `state/` (see the module docstring),
@@ -70,9 +78,7 @@ def resolve_state_dir(repo_root):
     slug = _SLUG_UNSAFE_RE.sub("-", slug_source).strip("-") or "repo"
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
-    plugin_data_dir = os.environ.get(COMPANION_DATA_ENV) or os.environ.get(PLUGIN_DATA_ENV)
-    state_root = Path(plugin_data_dir) / "state" if plugin_data_dir else _FALLBACK_STATE_ROOT
-    return state_root / "{}-{}".format(slug, digest)
+    return resolve_state_root() / "{}-{}".format(slug, digest)
 
 
 def resolve_state_file(repo_root):
@@ -163,9 +169,29 @@ def save_state(repo_root, state):
     next_jobs = _prune_jobs(state.get("jobs", []))
     config = state.get("config") if isinstance(state.get("config"), dict) else _default_config()
     next_state = {"version": STATE_VERSION, "config": config, "jobs": next_jobs}
-    resolve_state_file(repo_root).write_text(
-        json.dumps(next_state, indent=2) + "\n", encoding="utf-8"
-    )
+    state_file = resolve_state_file(repo_root)
+    serialized = json.dumps(next_state, indent=2) + "\n"
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(state_file.parent),
+            prefix=".state.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            handle.write(serialized)
+            handle.flush()
+        os.replace(tmp_path, str(state_file))
+    except BaseException:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
     return next_state
 
 

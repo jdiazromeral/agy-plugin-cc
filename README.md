@@ -3,8 +3,8 @@
 Use the **Antigravity CLI (`agy`)** from inside Claude Code — for code review, or
 to delegate tasks and track them in the background.
 
-> **Status: pre-alpha (v0.7.0).** All eight commands below (including `/agy:advise`)
-> are implemented and covered by an offline test suite (570 tests against a fake
+> **Status: pre-alpha (v0.7.1).** All eight commands below (including `/agy:advise`)
+> are implemented and covered by an offline test suite (576 tests against a fake
 > `agy` on `PATH`, never the real binary — `make check` prints the authoritative count).
 >
 > **All eight commands have been run end to end against a real, authenticated
@@ -61,7 +61,7 @@ defects and recorded here so they aren't re-derived:
   command execution path for a directory marketplace like this one.
 - **The cache is real and IS version-keyed**, off
   `.claude-plugin/marketplace.json`'s `metadata.version` /
-  `plugins[].version` (currently `0.7.0`). `claude plugin marketplace
+  `plugins[].version` (currently `0.7.1`). `claude plugin marketplace
   update` alone will **not** refresh a stale cache while that version
   string stays the same — only `/plugin uninstall` followed by `/plugin
   install` does. This is a note about install/update mechanics for anyone
@@ -88,8 +88,10 @@ Every repo-scoped command (`review`, `adversarial-review`, `delegate`,
 `status`, `result`, `cancel`) resolves its repository from the current
 working directory by default. Pass `--repo <path>` to name one explicitly —
 necessary whenever the session is rooted somewhere that is not itself a git
-repo, such as a workspace root holding many repos. `setup` does not take it:
-it checks the `agy` install, not a repository.
+repo, such as a workspace root holding many repos. `setup` also accepts
+`--repo <path>` when toggling `--enable-review-gate` or
+`--disable-review-gate` from outside the target repo; otherwise it checks the
+global `agy` install.
 
 The repository is the unit of scoping throughout: `agy` runs with its cwd
 set there, and the job **state dir** is keyed on the repo root, so

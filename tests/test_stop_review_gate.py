@@ -294,6 +294,7 @@ class StopReviewGateHookLogicTest(unittest.TestCase):
             # agy takes whatever follows -p as the prompt, a flag included.
             self.assertEqual(cmd[-2], "-p")
             self.assertIn("<task>", cmd[-1])
+            self.assertEqual(cmd[cmd.index("--agent") + 1], "agy-stop-gate")
             self.assertNotIn("--dangerously-skip-permissions", cmd)
             self.assertNotIn("gemini-3.8-flash-high", cmd)
             self.assertNotIn("--model", cmd)
@@ -455,6 +456,71 @@ class StopReviewGateHookLogicTest(unittest.TestCase):
         self.assertIn("{{CLAUDE_RESPONSE_BLOCK}}", text)
         self.assertIn("read-only", text.lower())
         self.assertIn("do not edit", text.lower())
+
+    def test_stop_hook_active_clears_breaker_so_next_user_turn_is_reviewed(self):
+        repo_dir = self._init_repo()
+        state.set_config(repo_dir, "stop_review_gate", True)
+        (Path(repo_dir) / "dirty.txt").write_text("dirty", encoding="utf-8")
+
+        # Turn 1: gate blocks and trips the circuit breaker.
+        payload1 = {"cwd": repo_dir, "session_id": "sess-turns"}
+        with mock.patch("sys.stdin", io.StringIO(json.dumps(payload1))), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out1, \
+                mock.patch.object(stop_review_gate, "run_stop_review", return_value=(False, "bug")):
+            stop_review_gate.main()
+        self.assertEqual(json.loads(out1.getvalue())["decision"], "block")
+
+        # Turn 1 continuation: stop_hook_active=True allows AND clears the breaker.
+        payload_cont = {"cwd": repo_dir, "session_id": "sess-turns", "stop_hook_active": True}
+        with mock.patch("sys.stdin", io.StringIO(json.dumps(payload_cont))), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out_cont:
+            stop_review_gate.main()
+        self.assertEqual(json.loads(out_cont.getvalue())["decision"], "approve")
+
+        # Turn 2 (brand new user turn): must NOT be skipped by the stale Turn 1 marker.
+        payload2 = {"cwd": repo_dir, "session_id": "sess-turns"}
+        with mock.patch("sys.stdin", io.StringIO(json.dumps(payload2))), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out2, \
+                mock.patch.object(stop_review_gate, "run_stop_review", return_value=(False, "bug2")) as mock_rev:
+            stop_review_gate.main()
+            self.assertEqual(mock_rev.call_count, 1)
+        self.assertEqual(json.loads(out2.getvalue())["decision"], "block")
+
+    def test_unborn_branch_staged_only_changes_are_included_in_diff(self):
+        repo_dir = self._init_repo()
+        staged_file = Path(repo_dir) / "staged_only.py"
+        staged_file.write_text("print('staged-on-unborn')\n", encoding="utf-8")
+        subprocess.run(["git", "add", "staged_only.py"], cwd=repo_dir, check=True)
+        prompt = self._review_prompt(repo_dir)
+        self.assertIn("staged-on-unborn", prompt)
+        self.assertNotIn("(no diff)", prompt)
+
+    def test_run_stop_review_runs_in_staged_hermetic_agent_workspace(self):
+        repo_dir = self._init_repo()
+        observed = {}
+        real_run = subprocess.run
+
+        def _capture(cmd, *args, **kwargs):
+            if cmd[0] == "agy":
+                cwd = Path(kwargs["cwd"])
+                observed["cwd"] = cwd
+                observed["agent_exists"] = (cwd / ".agents" / "agents" / "agy-stop-gate" / "agent.md").is_file()
+                return mock.Mock(returncode=0, stdout="ALLOW: ok\n", stderr="")
+            return real_run(cmd, *args, **kwargs)
+
+        with mock.patch("subprocess.run", side_effect=_capture):
+            allow, _ = stop_review_gate.run_stop_review(repo_dir, {})
+        self.assertTrue(allow)
+        self.assertTrue(observed["agent_exists"])
+        self.assertNotEqual(str(observed["cwd"]), str(Path(repo_dir).resolve()))
+
+    def test_fake_agy_rejects_flag_immediately_after_p(self):
+        proc = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "tests" / "fake_agy.py"), "-p", "--effort", "low", "prompt"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("-p", proc.stderr)
 
 
 if __name__ == "__main__":

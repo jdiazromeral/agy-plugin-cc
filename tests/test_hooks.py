@@ -35,12 +35,29 @@ class SessionStartHookTest(unittest.TestCase):
 
                 self.assertEqual(ret, 0)
                 content = env_file.read_text(encoding="utf-8")
-                self.assertIn('export AGY_COMPANION_SESSION_ID="test-session-1234"', content)
+                self.assertIn("export AGY_COMPANION_SESSION_ID=test-session-1234", content)
             finally:
                 if orig_env is None:
                     os.environ.pop("CLAUDE_ENV_FILE", None)
                 else:
                     os.environ["CLAUDE_ENV_FILE"] = orig_env
+
+    def test_session_id_with_shell_metacharacters_is_safely_quoted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = pathlib.Path(tmp) / "claude.env"
+            weird_id = 'sess $(echo pwned) "quoted"'
+            subprocess.run(
+                [sys.executable, str(HOOKS_DIR / "session_start.py")],
+                input=json.dumps({"session_id": weird_id}),
+                env=dict(os.environ, CLAUDE_ENV_FILE=str(env_file)),
+                text=True,
+                check=True,
+            )
+            out = subprocess.run(
+                ["/bin/sh", "-c", '. "$1"; printf %s "$AGY_COMPANION_SESSION_ID"', "sh", str(env_file)],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            self.assertEqual(out, weird_id)
 
 
 class SharedStateDirTest(unittest.TestCase):

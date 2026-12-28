@@ -1,6 +1,6 @@
 ---
 description: Check whether agy is installed, authenticated, and which agents are registered, or toggle the stop-time review gate
-argument-hint: '[--enable-review-gate|--disable-review-gate] [--json]'
+argument-hint: '[--repo <path>] [--enable-review-gate|--disable-review-gate] [--json]'
 allowed-tools: Bash(python3:*)
 ---
 
@@ -17,3 +17,5 @@ registered agents (an empty list is a legitimate result, not an error). It
 also probes whether the vendored `agy-review` agent actually binds — `agy
 agents` only ever lists globally registered agents, never this
 workspace-scoped one — and reports plainly whether `/agy:review` will work.
+Pass `--repo <path>` when toggling `--enable-review-gate` or
+`--disable-review-gate` from outside the target git repository.

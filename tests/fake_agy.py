@@ -1097,6 +1097,22 @@ def _models_launch(argv):
     return 0
 
 
+_KNOWN_FLAGS = frozenset({
+    "--effort",
+    "--model",
+    "--sandbox",
+    "--print-timeout",
+    "--disable-slash-commands",
+    "--agent",
+    "--output-format",
+    "--log-file",
+    "--add-dir",
+    "--conversation",
+    "--new-project",
+    "--dangerously-skip-permissions",
+})
+
+
 def main(argv):
     if not argv:
         sys.stderr.write("fake agy: missing subcommand\n")
@@ -1106,7 +1122,20 @@ def main(argv):
         sys.stdout.write(VERSION_BLOCK)
         return 0
 
-    if argv[0] == "-p":
+    if "-p" in argv:
+        # Real `agy` treats `-p` as a string flag taking the immediately
+        # following argument as the prompt — passing `-p --effort low ...`
+        # consumes `--effort` as the prompt and exits 2 on the stray args.
+        p_idx = argv.index("-p")
+        if p_idx + 1 >= len(argv) or argv[p_idx + 1] in _KNOWN_FLAGS:
+            sys.stderr.write(
+                "fake agy: -p must be immediately followed by the prompt, "
+                "not a flag or end of arguments\n"
+            )
+            return 2
+        prompt_text = argv[p_idx + 1]
+        rest = [prompt_text] + argv[:p_idx] + argv[p_idx + 2:]
+        normalized = ["-p"] + rest
         # Checked FIRST: companion.probe's forwarding probe can also carry
         # --model/--effort (that is the whole point of the model-forwarding
         # proof), so this shape must be recognized before the `--model`
@@ -1114,13 +1143,13 @@ def main(argv):
         # bind probe, which expects a "ping" prompt and an intentionally
         # invalid model. See the module docstring's "Read-only slash-command
         # probe behaviors" section.
-        if _is_read_only_probe_vector(argv):
-            return _probe_launch(argv[1:])
-        if "--model" in argv or _requested_agent(argv) == "agy-setup-probe-unknown":
-            return _bind_probe_launch(argv[1:])
+        if _is_read_only_probe_vector(normalized):
+            return _probe_launch(rest)
+        if "--model" in normalized or _requested_agent(normalized) == "agy-setup-probe-unknown":
+            return _bind_probe_launch(rest)
         if BEHAVIOR.startswith("delegate_"):
-            return _delegate_launch(argv[1:])
-        return _review_launch(argv[1:])
+            return _delegate_launch(rest)
+        return _review_launch(rest)
 
     if argv[0] == "usage":
         return _usage_launch(argv[1:])

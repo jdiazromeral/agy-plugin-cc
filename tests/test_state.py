@@ -222,5 +222,22 @@ class JobCapTest(ScopedEnvTestCase):
             self.assertIn("job-{}".format(i), ids)
 
 
+class AtomicStateSaveTest(ScopedEnvTestCase):
+    def test_save_state_leaves_no_temp_files_and_preserves_prior_state_on_replace_failure(self):
+        self.set_plugin_data()
+        with tempfile.TemporaryDirectory() as repo:
+            state.set_config(repo, "stop_review_gate", True)
+            state_dir = state.resolve_state_dir(repo)
+            self.assertEqual(list(state_dir.glob(".state.*.tmp")), [])
+
+            with mock.patch("os.replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    state.set_config(repo, "stop_review_gate", False)
+
+            # Previous state.json is untouched and temp file was cleaned up.
+            self.assertTrue(state.get_config(repo)["stop_review_gate"])
+            self.assertEqual(list(state_dir.glob(".state.*.tmp")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

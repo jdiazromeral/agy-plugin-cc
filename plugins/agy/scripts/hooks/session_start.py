@@ -25,7 +25,7 @@ def main():
     data_dir = os.environ.get("AGY_COMPANION_DATA") or os.environ.get("CLAUDE_PLUGIN_DATA")
     lines = []
     if session_id:
-        lines.append('export AGY_COMPANION_SESSION_ID="{}"\n'.format(session_id))
+        lines.append("export AGY_COMPANION_SESSION_ID={}\n".format(shlex.quote(str(session_id))))
     if data_dir:
         lines.append("export AGY_COMPANION_DATA={}\n".format(shlex.quote(data_dir)))
 

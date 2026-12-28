@@ -424,8 +424,9 @@ Verified empirically against `agy` 1.1.6 on 2026-07-24. Full evidence lives in
   foreground with `timeout: 600000`. `tests/test_command_docs.py` pins both.
 - **`agy -p` takes the next argument as the prompt, even a flag.** The Stop gate
   ran `agy -p --effort low … <prompt>`; agy exited 2 and the gate failed open,
-  so it never reviewed anything. The fake `agy` does not enforce this. Found by
-  running the hook against the real binary (2026-12-27); keep `-p` and its text
+  so it never reviewed anything. `tests/fake_agy.py` now enforces this too
+  (exits 2 when `-p` is followed by a flag or end of args). Found by running
+  the hook against the real binary (2026-12-27); keep `-p` and its text
   adjacent.
 - **Stop fires while a background Bash task is still running** (measured on
   2.1.358, 2026-12-27); its payload lists the task in `background_tasks`. The
@@ -467,12 +468,16 @@ Verified empirically against `agy` 1.1.6 on 2026-07-24. Full evidence lives in
   - Vendored `agy` agents moved to `plugins/agy/agy-agents/`, because Claude
     Code registers everything in `plugins/agy/agents/` as its own subagent.
   - `setup.MIN_AGY_VERSION` raised to `(1, 5, 22)` (`"1.5.22"`).
-  - `plugins/agy/scripts/hooks/stop_review_gate.py` runs read-only
-    (`--sandbox`, embedded `git diff`, `--effort low`, no
+  - `plugins/agy/scripts/hooks/stop_review_gate.py` runs read-only through the
+    hermetic vendored `agy-stop-gate` agent (`excludeDefaultComponents: true`,
+    `tools: []`, staged via `agent_workspace.ephemeral`), with `--sandbox`,
+    embedded `git diff` (including staged-only unborn-branch changes and
+    non-secret untracked files), `--effort low`, no
     `--dangerously-skip-permissions`, no hardcoded model slug, checks
-    `stop_hook_active` and `continuation_active`, and exits 0 with a
-    zero-subprocess fast path when disabled); the no-op `SessionEnd` hook was
-    removed.
+    `stop_hook_active` and `continuation_active` (clearing any pending
+    circuit-breaker marker so the next user turn is still reviewed), and exits
+    0 with a zero-subprocess fast path when disabled; the no-op `SessionEnd`
+    hook was removed.
 - **`CLAUDE_PLUGIN_DATA` reaches hooks, never the companion.** Claude Code
   exports it to hook processes but not to commands run through the Bash tool
   (its plugins reference says so; confirmed on 2.1.358, 2026-12-27, where it

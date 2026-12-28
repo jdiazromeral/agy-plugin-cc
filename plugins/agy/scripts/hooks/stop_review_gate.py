@@ -29,10 +29,13 @@ from pathlib import Path
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_SCRIPTS_DIR))
 
-from companion import state  # noqa: E402
+from companion import agent_workspace, state  # noqa: E402
+from companion.agent_workspace import AgentWorkspaceError  # noqa: E402
 
+_STOP_GATE_AGENT_NAME = "agy-stop-gate"
 _PROMPT_TEMPLATE_PATH = _SCRIPTS_DIR.parent / "prompts" / "stop-review-gate.md"
 _MAX_DIFF_BYTES = 32768
+_MARKER_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 # Untracked files nobody has decided to share yet: named in the prompt, but
 # their content never leaves the machine. Matched against every path component.
 _SECRET_NAMES = (
@@ -140,16 +143,20 @@ def _untracked_diff(repo_root, max_bytes):
 
 
 def _collect_working_tree_diff(repo_root):
-    """Collect working-tree diff (`git diff HEAD`, falling back to `git diff`
-    on an unborn branch) plus untracked files, capped at 32768 bytes with a
-    clear truncation marker."""
+    """Collect working-tree diff (`git diff HEAD`, falling back to
+    `git diff --cached` + `git diff` on an unborn branch) plus untracked files,
+    capped at 32768 bytes with a clear truncation marker."""
     try:
         proc = _run_git_diff(repo_root, ["diff", "HEAD"])
         if proc.returncode != 0:
-            proc = _run_git_diff(repo_root, ["diff"])
-        if proc.returncode != 0:
-            return ""
-        diff_text = (proc.stdout or "") + _untracked_diff(repo_root, _MAX_DIFF_BYTES)
+            staged = _run_git_diff(repo_root, ["diff", "--cached"])
+            unstaged = _run_git_diff(repo_root, ["diff"])
+            if staged.returncode != 0 and unstaged.returncode != 0:
+                return ""
+            tracked = (staged.stdout or "") + (unstaged.stdout or "")
+        else:
+            tracked = proc.stdout or ""
+        diff_text = tracked + _untracked_diff(repo_root, _MAX_DIFF_BYTES)
     except Exception:
         return ""
 
@@ -169,12 +176,27 @@ def _delegate_is_running(payload):
     )
 
 
-def _check_circuit_breaker(session_id, repo_root):
+def _breaker_marker_path(session_id):
+    safe = _MARKER_SAFE_RE.sub("-", str(session_id)).strip("-") or "session"
+    return state.resolve_state_root() / "stop_gate_{}.marker".format(safe)
+
+
+def _clear_circuit_breaker(session_id):
+    """Remove any pending circuit-breaker marker for `session_id` without
+    touching git or repo config."""
+    if not session_id:
+        return
+    try:
+        _breaker_marker_path(session_id).unlink()
+    except OSError:
+        pass
+
+
+def _check_circuit_breaker(session_id):
     """Returns True if already blocked once in this session turn sequence."""
     if not session_id:
         return False
-    state_dir = state.resolve_state_dir(repo_root)
-    marker_file = state_dir / "stop_gate_{}.marker".format(session_id)
+    marker_file = _breaker_marker_path(session_id)
     if marker_file.exists():
         try:
             marker_file.unlink()
@@ -184,13 +206,12 @@ def _check_circuit_breaker(session_id, repo_root):
     return False
 
 
-def _trip_circuit_breaker(session_id, repo_root):
+def _trip_circuit_breaker(session_id):
     if not session_id:
         return
-    state_dir = state.resolve_state_dir(repo_root)
-    state.ensure_state_dir(repo_root)
-    marker_file = state_dir / "stop_gate_{}.marker".format(session_id)
+    marker_file = _breaker_marker_path(session_id)
     try:
+        marker_file.parent.mkdir(parents=True, exist_ok=True)
         marker_file.write_text("blocked\n", encoding="utf-8")
     except OSError:
         pass
@@ -229,6 +250,7 @@ def run_stop_review(repo_root, input_payload, config=None):
 
     cmd = [
         "agy",
+        "--agent", _STOP_GATE_AGENT_NAME,
         "--effort", "low",
         "--print-timeout", "15s",
         "--sandbox",
@@ -240,15 +262,19 @@ def run_stop_review(repo_root, input_payload, config=None):
     cmd.extend(["-p", prompt])  # -p takes the next argument as the prompt
 
     try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(repo_root),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            encoding="utf-8",
-            timeout=20,
-        )
+        with agent_workspace.ephemeral(_STOP_GATE_AGENT_NAME, prefix="agy-stop-gate-") as workspace:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(workspace),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                encoding="utf-8",
+                timeout=20,
+            )
+    except AgentWorkspaceError as exc:
+        sys.stderr.write("agy stop-time review agent staging error: {}; failing open (ALLOW).\n".format(exc))
+        return True, None
     except subprocess.TimeoutExpired:
         sys.stderr.write("agy stop-time review timed out after 20s; failing open (ALLOW).\n")
         return True, None
@@ -281,8 +307,13 @@ def main():
     except Exception:
         payload = {}
 
-    # 1. Continuation check FIRST (before any git or disk I/O)
+    session_id = payload.get("session_id") or os.environ.get(state.SESSION_ID_ENV)
+
+    # 1. Continuation check FIRST (before any git or config I/O). Clear any
+    # circuit-breaker marker from the block that triggered this continuation so
+    # the next user turn is still reviewed.
     if payload.get("stop_hook_active") or payload.get("continuation_active"):
+        _clear_circuit_breaker(session_id)
         _emit_decision("allow")
         return 0
 
@@ -303,10 +334,8 @@ def main():
         _emit_decision("allow")
         return 0
 
-    session_id = payload.get("session_id") or os.environ.get(state.SESSION_ID_ENV)
-
     # 3. Circuit breaker check (maximum 1 block per turn sequence)
-    if _check_circuit_breaker(session_id, repo_root):
+    if _check_circuit_breaker(session_id):
         sys.stderr.write("agy stop-time review: circuit breaker ceiling reached; allowing stop.\n")
         _emit_decision("allow")
         return 0
@@ -319,7 +348,7 @@ def main():
     # 5. Run review check
     allow, block_reason = run_stop_review(repo_root, payload, config=config)
     if not allow:
-        _trip_circuit_breaker(session_id, repo_root)
+        _trip_circuit_breaker(session_id)
         _emit_decision("block", block_reason)
         return 0
 
